@@ -49,6 +49,15 @@ pub struct Settings {
     pub monitor: String,
     /// "auto" or one of nvenc / amf / qsv / mf / x264.
     pub encoder: String,
+    // Webcam overlay
+    pub webcam: bool,
+    /// "default" (the first camera) or a DirectShow device id.
+    pub webcam_device: String,
+    /// "small" | "medium" | "large"
+    pub webcam_size: String,
+    /// "top-left" | "top-right" | "bottom-left" | "bottom-right"
+    pub webcam_position: String,
+    pub webcam_mirror: bool,
     // Audio
     pub desktop_audio: bool,
     pub desktop_volume: f32,
@@ -90,6 +99,11 @@ impl Default for Settings {
             quality: Quality::Balanced,
             monitor: "primary".into(),
             encoder: "auto".into(),
+            webcam: false,
+            webcam_device: "default".into(),
+            webcam_size: "medium".into(),
+            webcam_position: "bottom-right".into(),
+            webcam_mirror: false,
             desktop_audio: true,
             desktop_volume: 1.0,
             mic_audio: true,
@@ -133,6 +147,15 @@ impl Settings {
         }
         if self.encoder != "auto" && EncoderKind::from_id(&self.encoder).is_none() {
             self.encoder = "auto".into();
+        }
+        if self.webcam_device.trim().is_empty() {
+            self.webcam_device = d.webcam_device.clone();
+        }
+        if !matches!(self.webcam_size.as_str(), "small" | "medium" | "large") {
+            self.webcam_size = d.webcam_size.clone();
+        }
+        if !matches!(self.webcam_position.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") {
+            self.webcam_position = d.webcam_position.clone();
         }
         self.desktop_volume = finite_clamp(self.desktop_volume, 0.0, 2.0, 1.0);
         self.mic_volume = finite_clamp(self.mic_volume, 0.0, 2.0, 1.0);

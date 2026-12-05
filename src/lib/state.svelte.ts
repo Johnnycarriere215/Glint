@@ -4,6 +4,7 @@ import {
   on,
   errText,
   type AudioDevice,
+  type CameraInfo,
   type ClipInfo,
   type EncoderOption,
   type HotkeyStatus,
@@ -23,6 +24,9 @@ class AppState {
   hotkey = $state<HotkeyStatus>({ accelerator: "F8", ok: true, error: null, binds: [] });
   monitors = $state<MonitorInfo[]>([]);
   mics = $state<AudioDevice[]>([]);
+  cameras = $state<CameraInfo[]>([]);
+  /** False until the first device refresh (the camera list isn't in bootstrap). */
+  camerasLoaded = $state(false);
   desktopDevice = $state<string | null>(null);
   micDevice = $state<string | null>(null);
   encoders = $state<EncoderOption[]>([]);
@@ -138,6 +142,8 @@ class AppState {
       const d = await api.devices();
       this.mics = d.mics;
       this.monitors = d.monitors;
+      this.cameras = d.cameras;
+      this.camerasLoaded = true;
       this.desktopDevice = d.desktopDevice;
       this.micDevice = d.micDevice;
     } catch (e) {

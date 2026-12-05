@@ -6,6 +6,23 @@ export type Quality = "performance" | "balanced" | "quality";
 export type RecState = "starting" | "recording" | "paused" | "error";
 export type Route = "home" | "library" | "settings";
 
+export type WebcamSize = "small" | "medium" | "large";
+export type WebcamPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+export interface CameraStatus {
+  /** The webcam is on and recording is running. */
+  enabled: boolean;
+  /** Frames are arriving. */
+  live: boolean;
+  name: string | null;
+  error: string | null;
+}
+
+export interface CameraInfo {
+  id: string;
+  name: string;
+}
+
 export type BindAction = "save" | "pause" | "mic" | "show" | "library";
 
 export interface Keybind {
@@ -22,6 +39,12 @@ export interface Settings {
   quality: Quality;
   monitor: string;
   encoder: string;
+  webcam: boolean;
+  /** "default" (the first camera) or a device id. */
+  webcamDevice: string;
+  webcamSize: WebcamSize;
+  webcamPosition: WebcamPosition;
+  webcamMirror: boolean;
   desktopAudio: boolean;
   desktopVolume: number;
   micAudio: boolean;
@@ -51,6 +74,7 @@ export interface RecStatus {
   fps: number;
   buffered: number;
   clipLength: number;
+  camera: CameraStatus;
 }
 
 export interface BindStatus {
@@ -134,6 +158,7 @@ export interface Bootstrap {
 export interface Devices {
   mics: AudioDevice[];
   monitors: MonitorInfo[];
+  cameras: CameraInfo[];
   desktopDevice: string | null;
   micDevice: string | null;
 }
@@ -169,6 +194,8 @@ export const api = {
   status: () => invoke<RecStatus>("get_status"),
   encoders: () => invoke<EncoderOption[]>("get_encoders"),
   devices: () => invoke<Devices>("list_devices"),
+  /** The webcam's latest frame (half size): `[w u32][h u32]` + BGRA, empty when there's none. */
+  webcamPreview: () => invoke<ArrayBuffer>("webcam_preview"),
   updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
   saveClip: () => invoke<void>("save_clip"),
   toggleRecording: () => invoke<boolean>("toggle_recording"),

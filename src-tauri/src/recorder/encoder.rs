@@ -140,6 +140,30 @@ pub fn filter_graph(choice: EncoderChoice, p: &VideoParams, probe_timestamps: bo
     g
 }
 
+/// Like [`filter_graph`], with the webcam (input `cam_input`, raw BGRA at
+/// [`super::webcam::FEED_FPS`]) overlaid at `g`. The screen is downloaded to
+/// system memory for the overlay; NVENC takes BGRA directly (it converts to
+/// YUV on the GPU), the others get NV12.
+pub fn filter_graph_cam(choice: EncoderChoice, p: &VideoParams, cam_input: usize, g: &super::webcam::Geometry) -> String {
+    let mut s = format!(
+        "ddagrab=output_idx={}:framerate={}:draw_mouse=1,setpts='PTS+0*print(T)',hwdownload,format=bgra[scr];",
+        p.output_idx, p.fps
+    );
+    // Camera frames are stamped with the time they reach the graph (both
+    // branches count from the graph's start), plus a small lead so the overlay
+    // always has the next camera frame and never holds up the screen.
+    s.push_str(&format!(
+        "[{cam_input}:v]settb=AVTB,setpts='RTCTIME-RTCSTART+{}'[cam];",
+        (super::webcam::LEAD_SECS * 1e6).round() as i64
+    ));
+    s.push_str(&format!("[scr][cam]overlay=x={}:y={}:eof_action=pass:repeatlast=1:format=rgb", g.x, g.y));
+    if choice.kind != EncoderKind::Nvenc {
+        s.push_str(",format=nv12");
+    }
+    s.push_str("[v]");
+    s
+}
+
 /// Rate control targets for 1080p60, scaled to the real resolution/fps.
 fn rates(p: &VideoParams) -> (u32 /*cq*/, u32 /*max kbps*/) {
     let (cq, base_mbps) = match p.quality {

@@ -9,7 +9,7 @@
 <p align="center">
   <img alt="Platform: Windows 10 / 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-1f1f24">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1f1f24">
-  <img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-1f1f24">
+  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f1f24">
 </p>
 
 <!-- Screenshot: docs/hero.png (the Home screen) -->
@@ -24,6 +24,7 @@ No account, no uploads, no network access at all.
 - **Instant replay:** the buffer is stream-copied on save (no re-encode), so a clip is on disk in about 0.3–0.9 s.
 - **GPU capture and encoding:** Desktop Duplication capture with NVENC, AMF or Quick Sync, falling back to x264.
 - **Three audio tracks:** a mix of desktop and mic (plays everywhere), plus separate Desktop and Microphone tracks for editing.
+- **Webcam overlay:** put your camera in any corner of your clips, small, medium or large, with a live preview in Settings.
 - **Accurate sync:** audio and video are timestamped on the same clock, and Glint calibrates your output device's delay itself.
 - **Your shortcuts:** F8 by default. Add more for "save the last 10 s", pause, mute mic, open Glint or open the Library.
 - **Library and trim:** thumbnails, hover scrubbing, search and sort. Trims are lossless when the cut lands on a keyframe and never overwrite the original.
@@ -31,7 +32,7 @@ No account, no uploads, no network access at all.
 
 ## Install
 
-1. Download `Glint_1.0.0_x64-setup.exe` from Releases and run it. No admin rights needed.
+1. Download `Glint_1.1.0_x64-setup.exe` from Releases and run it. No admin rights needed.
 2. Glint starts in the tray and is already recording.
 3. Press **F8**. That's it: the clip is in Downloads.
 
@@ -53,12 +54,13 @@ In the Library: **Ctrl+F** or **/** to search.
 
 | Group | Setting | What it does |
 |---|---|---|
+| Sources | Screen | Which monitor to record (a picker appears with more than one). |
+| | Webcam | On/off, camera, corner (click it in the preview), size, mirror. The camera stays on while Glint records. |
+| | Desktop / Microphone | On/off, 0–200 % volume, live level meters, microphone picker. Desktop, Mic and Webcam can also be toggled from Home. |
 | Recording | Clip length | 15 s – 5 min presets or any value from 5 to 600 s. |
 | | Frame rate | 30 / 60 / 120 / 144 fps. |
 | | Quality | Performance / Balanced / Quality (bitrate scales with resolution). |
-| | Display | Which monitor to record (shown with more than one). |
 | | Encoder | Automatic (fastest working GPU encoder) or a fixed choice; *Re-test* re-runs detection. |
-| Audio | Desktop / Microphone | On/off, 0–200 % volume, live level meters, microphone picker. |
 | Hotkeys | Save clip + custom shortcuts | Click a field and press the keys. Conflicts are refused with a reason. |
 | Output | Folder | Downloads by default; clips are only ever written here. |
 | | File name | Pattern with `{date}`, `{time}` and `{length}`, with a live preview. |
@@ -79,6 +81,10 @@ Settings live in `%APPDATA%\Glint\settings.json`; logs in `%LOCALAPPDATA%\Glint\
         audio sliced by timestamp → AAC ─────┴─► mux (Mixed, Desktop, Mic) ──► Downloads\Glint 2026-12-05 21-14-03.mp4
 ```
 
+With the webcam on, the camera runs in its own FFmpeg process and Glint feeds its latest frame into
+the capture at a steady 30 fps, where it's overlaid on the screen before encoding. A camera that is
+slow, busy or unplugged can't stall the screen recording; it just drops out of the picture until it's back.
+
 Nothing grows: the buffer is a fixed handful of small segment files and two fixed-size RAM rings.
 FFmpeg runs inside a Windows Job Object, so it can never outlive Glint, even after a crash.
 
@@ -95,6 +101,9 @@ Measured on a laptop with an RTX 4050 (driver 591.66), recording 1080p60 with NV
 | Cold start → recording, hotkey live | < 1 s | **0.65 s** |
 | Open window from tray | < 150 ms | **34 ms** |
 | Game FPS while recording | no drop | no measurable drop (Geometry Dash held 239 FPS) |
+
+With the webcam overlay on, the screen frames are composited in system memory instead of going
+straight from capture to the encoder: expect about 2–3 % more CPU and ~80 MB more memory.
 
 Measure on your own machine with `powershell -ExecutionPolicy Bypass -File scripts/perf.ps1`.
 While the window is hidden its WebView is suspended and asked to drop to its low memory target,

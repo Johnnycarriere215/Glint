@@ -16,10 +16,11 @@
   import Select from "../components/ui/Select.svelte";
   import Meter from "../components/ui/Meter.svelte";
   import ShortcutRecorder from "../components/ShortcutRecorder.svelte";
+  import WebcamLayout from "../components/WebcamLayout.svelte";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import Video from "@lucide/svelte/icons/video";
-  import AudioLines from "@lucide/svelte/icons/audio-lines";
+  import Layers from "@lucide/svelte/icons/layers";
   import Keyboard from "@lucide/svelte/icons/keyboard";
   import FolderOutput from "@lucide/svelte/icons/folder-output";
   import Settings2 from "@lucide/svelte/icons/settings-2";
@@ -39,8 +40,8 @@
   }
 
   const NAV = [
+    { id: "sources", label: "Sources" },
     { id: "recording", label: "Recording" },
-    { id: "audio", label: "Audio" },
     { id: "hotkeys", label: "Hotkeys" },
     { id: "output", label: "Output" },
     { id: "general", label: "General" },
@@ -145,6 +146,29 @@
   ]);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+  // ------------------------------------------------------------ webcam
+  const cam = $derived(app.status?.camera);
+  const cameraOptions = $derived([
+    { value: "default", label: "First available camera", detail: app.cameras[0]?.name },
+    ...app.cameras.map((c) => ({ value: c.id, label: c.name })),
+    // Keep a chosen camera that's unplugged right now selectable.
+    ...(s.webcamDevice !== "default" && app.camerasLoaded && !app.cameras.some((c) => c.id === s.webcamDevice)
+      ? [{ value: s.webcamDevice, label: "Disconnected camera", detail: "Plug it back in to use it" }]
+      : []),
+  ]);
+  const camDescription = $derived.by(() => {
+    if (!s.webcam) return "Adds your camera to a corner of every clip.";
+    if (app.status?.state === "paused") return "The camera is off while recording is paused.";
+    if (cam?.error) return cam.error;
+    if (cam?.live) return `Recording ${cam.name ?? "your camera"} · the camera stays on while Glint records`;
+    return app.camerasLoaded && !app.cameras.length ? "No camera found. Plug one in and it's picked up automatically." : "Starting the camera…";
+  });
+  const SIZES = [
+    { value: "small" as const, label: "Small" },
+    { value: "medium" as const, label: "Medium" },
+    { value: "large" as const, label: "Large" },
+  ];
+
   // ------------------------------------------------------------ hotkeys
   const ACTIONS: { value: BindAction; label: string; detail: string }[] = [
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
@@ -245,6 +269,97 @@
     </nav>
   </header>
 
+  <!-- ====================================================== Sources -->
+  <Section id="sources" title="Sources" icon={Layers}>
+    <Row
+      label="Screen"
+      description={app.monitors.length > 1
+        ? "Which display is recorded."
+        : app.status?.width
+          ? `Your display · ${app.status.width}×${app.status.height}`
+          : "Your display"}
+    >
+      {#if app.monitors.length > 1}
+        <Select label="Display" options={monitorOptions} value={s.monitor} onchange={(v) => set({ monitor: v })} />
+      {:else}
+        <span class="chip">Always on</span>
+      {/if}
+    </Row>
+
+    <Row label="Webcam" description={camDescription}>
+      <Toggle label="Record webcam" checked={s.webcam} onchange={(v) => set({ webcam: v })} />
+      {#snippet below()}
+        {#if s.webcam}
+          <div class="webcam" transition:slide={{ duration: ms(180), easing: cubicOut }}>
+            <WebcamLayout
+              position={s.webcamPosition}
+              size={s.webcamSize}
+              live={!!cam?.live}
+              active={app.visible}
+              onmove={(p) => set({ webcamPosition: p })}
+            />
+            <div class="webcam-controls">
+              <Select label="Camera" options={cameraOptions} value={s.webcamDevice} onchange={(v) => set({ webcamDevice: v })} width={260} />
+              <Segmented label="Camera size" options={SIZES} value={s.webcamSize} onchange={(v) => set({ webcamSize: v })} />
+              <label class="mirror">
+                <Toggle label="Mirror camera" checked={s.webcamMirror} onchange={(v) => set({ webcamMirror: v })} />
+                <span class="caption">Mirror</span>
+              </label>
+              <p class="caption faint">
+                Click a corner of the picture to move the camera. Changes restart the buffer. Adds about 2–3% CPU while it's on.
+              </p>
+            </div>
+          </div>
+        {/if}
+      {/snippet}
+    </Row>
+
+    <Row
+      label="Desktop audio"
+      description={app.desktopDevice ? `${app.desktopDevice} · follows your Windows output` : "Everything you hear, from your default output"}
+    >
+      <Slider
+        label="Desktop volume"
+        value={s.desktopVolume}
+        min={0}
+        max={2}
+        step={0.05}
+        format={pct}
+        disabled={!s.desktopAudio}
+        onchange={(v) => set({ desktopVolume: v })}
+      />
+      <Toggle label="Record desktop audio" checked={s.desktopAudio} onchange={(v) => set({ desktopAudio: v })} />
+      {#snippet below()}
+        <Meter level={levels.desktop} muted={!s.desktopAudio} />
+      {/snippet}
+    </Row>
+
+    <Row label="Microphone" description={app.micDevice && s.micAudio ? `Recording from ${app.micDevice}` : "Your voice, on its own track"}>
+      <Slider
+        label="Microphone volume"
+        value={s.micVolume}
+        min={0}
+        max={2}
+        step={0.05}
+        format={pct}
+        disabled={!s.micAudio}
+        onchange={(v) => set({ micVolume: v })}
+      />
+      <Toggle label="Record microphone" checked={s.micAudio} onchange={(v) => set({ micAudio: v })} />
+      {#snippet below()}
+        <Meter level={levels.mic} muted={!s.micAudio} />
+      {/snippet}
+    </Row>
+
+    <Row label="Microphone device">
+      <Select label="Microphone device" options={micOptions} value={s.micDevice} onchange={(v) => set({ micDevice: v })} width={300} disabled={!s.micAudio} />
+    </Row>
+    <p class="note caption faint">
+      Clips get three audio tracks: a mix (plays by default), desktop only, and microphone only. Volume applies to clips you save
+      from now on.
+    </p>
+    </Section>
+
   <!-- ====================================================== Recording -->
   <Section id="recording" title="Recording" icon={Video}>
     <Row label="Clip length" description="How much is kept when you save. Saves the last {lengthWords(s.clipLength)}.">
@@ -299,12 +414,6 @@
       <Segmented label="Quality" options={QUALITY} value={s.quality} onchange={(v) => set({ quality: v })} />
     </Row>
 
-    {#if app.monitors.length > 1}
-      <Row label="Display" description="Which screen is recorded.">
-        <Select label="Display" options={monitorOptions} value={s.monitor} onchange={(v) => set({ monitor: v })} />
-      </Row>
-    {/if}
-
     <Row
       label="Encoder"
       description={app.status?.width
@@ -316,54 +425,6 @@
       </button>
       <Select label="Encoder" options={encoderOptions} value={s.encoder} onchange={(v) => set({ encoder: v })} width={220} />
     </Row>
-  </Section>
-
-  <!-- ====================================================== Audio -->
-  <Section id="audio" title="Audio" icon={AudioLines}>
-    <Row
-      label="Desktop audio"
-      description={app.desktopDevice ? `${app.desktopDevice} · follows your Windows output` : "Everything you hear, from your default output"}
-    >
-      <Slider
-        label="Desktop volume"
-        value={s.desktopVolume}
-        min={0}
-        max={2}
-        step={0.05}
-        format={pct}
-        disabled={!s.desktopAudio}
-        onchange={(v) => set({ desktopVolume: v })}
-      />
-      <Toggle label="Record desktop audio" checked={s.desktopAudio} onchange={(v) => set({ desktopAudio: v })} />
-      {#snippet below()}
-        <Meter level={levels.desktop} muted={!s.desktopAudio} />
-      {/snippet}
-    </Row>
-
-    <Row label="Microphone" description={app.micDevice && s.micAudio ? `Recording from ${app.micDevice}` : "Your voice, on its own track"}>
-      <Slider
-        label="Microphone volume"
-        value={s.micVolume}
-        min={0}
-        max={2}
-        step={0.05}
-        format={pct}
-        disabled={!s.micAudio}
-        onchange={(v) => set({ micVolume: v })}
-      />
-      <Toggle label="Record microphone" checked={s.micAudio} onchange={(v) => set({ micAudio: v })} />
-      {#snippet below()}
-        <Meter level={levels.mic} muted={!s.micAudio} />
-      {/snippet}
-    </Row>
-
-    <Row label="Microphone device">
-      <Select label="Microphone device" options={micOptions} value={s.micDevice} onchange={(v) => set({ micDevice: v })} width={300} disabled={!s.micAudio} />
-    </Row>
-    <p class="note caption faint">
-      Clips get three audio tracks: a mix (plays by default), desktop only, and microphone only. Volume applies to clips you save
-      from now on.
-    </p>
   </Section>
 
   <!-- ====================================================== Hotkeys -->
@@ -602,6 +663,27 @@
 
   .cost {
     margin: 0;
+  }
+
+  .webcam {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    padding: 4px 0 6px;
+  }
+
+  .webcam-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mirror {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
 
   .note {

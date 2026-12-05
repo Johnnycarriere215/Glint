@@ -18,6 +18,7 @@
 
 pub mod encoder;
 pub mod monitors;
+pub mod webcam;
 
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -67,6 +68,7 @@ pub struct RecStatus {
     /// Seconds of footage currently available (capped at the clip length).
     pub buffered: f64,
     pub clip_length: u32,
+    pub camera: webcam::CamStatus,
 }
 
 #[derive(Clone, Debug)]
@@ -252,6 +254,7 @@ pub struct Recorder {
     buffer: Arc<Mutex<Buffer>>,
     status: Mutex<RecStatus>,
     saving: AtomicUsize,
+    pub webcam: Arc<webcam::Webcam>,
 }
 
 pub struct SaveGuard<'a>(&'a Recorder);
@@ -273,6 +276,7 @@ impl Recorder {
         }
         let (tx, rx) = mpsc::channel();
         let rec = Arc::new(Recorder {
+            webcam: webcam::Webcam::new(app.clone()),
             app,
             tx,
             buffer: Arc::new(Mutex::new(Buffer {
@@ -303,6 +307,7 @@ impl Recorder {
                 fps: 60,
                 buffered: 0.0,
                 clip_length: 30,
+                camera: Default::default(),
             }),
             saving: AtomicUsize::new(0),
         });
@@ -346,6 +351,8 @@ impl Recorder {
             s.buffered = ((util::qpc_now_100ns() - first) as f64 / 1e7).clamp(0.0, b.clip_length as f64);
         }
         s.clip_length = b.clip_length;
+        drop(b);
+        s.camera = self.webcam.status();
         s
     }
 
@@ -464,6 +471,9 @@ struct Ctl {
     force_detect: bool,
     /// Encoders that failed at runtime this launch (skipped until re-detect).
     blacklist: Vec<EncoderChoice>,
+    /// The webcam overlay made FFmpeg fail: record without it until the
+    /// recording settings change.
+    cam_broken: bool,
     last_sweep: Instant,
 }
 
@@ -477,6 +487,7 @@ fn control_loop(rec: Arc<Recorder>, rx: mpsc::Receiver<Cmd>) {
         restart_at: None,
         force_detect: false,
         blacklist: Vec::new(),
+        cam_broken: false,
         last_sweep: Instant::now(),
     };
     loop {
@@ -497,6 +508,7 @@ fn control_loop(rec: Arc<Recorder>, rx: mpsc::Receiver<Cmd>) {
                     let key = run_key(&settings);
                     let same = ctl.running.as_ref().map(|r| r.key == key).unwrap_or(false);
                     if !same {
+                        ctl.cam_broken = false;
                         stop(&rec, &mut ctl);
                         start(&rec, &mut ctl, &settings);
                     }
@@ -510,6 +522,7 @@ fn control_loop(rec: Arc<Recorder>, rx: mpsc::Receiver<Cmd>) {
                 ctl.paused = p;
                 if p {
                     stop(&rec, &mut ctl);
+                    rec.webcam.ensure(None); // the camera light goes off while paused
                     ctl.restart_at = None;
                     rec.set_status(|s| {
                         s.state = RecState::Paused;
@@ -524,6 +537,7 @@ fn control_loop(rec: Arc<Recorder>, rx: mpsc::Receiver<Cmd>) {
             Ok(Cmd::Redetect) => {
                 ctl.force_detect = true;
                 ctl.blacklist.clear();
+                ctl.cam_broken = false;
                 if !ctl.paused {
                     stop(&rec, &mut ctl);
                     let settings = rec.app.state::<SettingsStore>().get();
@@ -567,7 +581,11 @@ fn control_loop(rec: Arc<Recorder>, rx: mpsc::Receiver<Cmd>) {
                 ctl.failures = if uptime < Duration::from_secs(10) { ctl.failures + 1 } else { 1 };
                 // A choice that dies right away twice is treated as broken (driver
                 // update, GPU switched…) and the next start falls back.
-                if ctl.failures >= 2 {
+                if ctl.failures >= 2 && running.key.contains("|cam:") && !ctl.cam_broken {
+                    log::warn!("recording with the webcam overlay keeps failing; recording without it");
+                    ctl.cam_broken = true;
+                    ctl.failures = 0;
+                } else if ctl.failures >= 2 {
                     if let Some(choice) = choice_from_key(&running.key) {
                         if !ctl.blacklist.contains(&choice) {
                             log::warn!("blacklisting encoder {:?}/{:?} for this run", choice.kind, choice.path);
@@ -585,6 +603,7 @@ fn control_loop(rec: Arc<Recorder>, rx: mpsc::Receiver<Cmd>) {
             }
             Ok(Cmd::Shutdown(done)) => {
                 stop(&rec, &mut ctl);
+                rec.webcam.ensure(None);
                 let dir = util::buffer_dir();
                 for _ in 0..20 {
                     let mut b = rec.buffer.lock();
@@ -657,7 +676,12 @@ fn seg_index(name: &str) -> Option<u32> {
 }
 
 fn run_key(s: &Settings) -> String {
-    format!("{}|{}|{:?}|{}", s.monitor, s.fps, s.quality, s.encoder)
+    let cam = if s.webcam {
+        format!("cam:{}:{}:{}:{}", s.webcam_device, s.webcam_size, s.webcam_position, s.webcam_mirror)
+    } else {
+        "nocam".into()
+    };
+    format!("{}|{}|{:?}|{}|{cam}", s.monitor, s.fps, s.quality, s.encoder)
 }
 
 fn choice_from_key(key: &str) -> Option<EncoderChoice> {
@@ -759,11 +783,35 @@ fn start(rec: &Arc<Recorder>, ctl: &mut Ctl, settings: &Settings) {
     let dir = util::buffer_dir();
     let _ = std::fs::create_dir_all(&dir);
 
+    // Webcam overlay: the camera runs on its own and its frames come in on stdin.
+    let cam_geom = (settings.webcam && !ctl.cam_broken).then(|| webcam::geometry(mon.width, mon.height, &settings.webcam_size, &settings.webcam_position));
+    rec.webcam.ensure(cam_geom.map(|g| webcam::CamConfig::from_settings(settings, g)));
+    if settings.webcam && ctl.cam_broken {
+        rec.webcam.report_unusable("Glint couldn't add the camera to the recording, so it's recording the screen without it.");
+    }
+
     let mut args: Vec<String> =
         ["-hide_banner", "-nostats", "-loglevel", "info"].iter().map(|s| s.to_string()).collect();
     args.extend(encoder::device_args(&params));
+    if let Some(g) = &cam_geom {
+        for a in [
+            "-f", "rawvideo",
+            "-pixel_format", "bgra",
+            "-video_size", &format!("{}x{}", g.w, g.h),
+            "-framerate", &webcam::FEED_FPS.to_string(),
+            "-thread_queue_size", "8",
+            "-probesize", "32",
+            "-analyzeduration", "0",
+            "-i", "pipe:0",
+        ] {
+            args.push(a.to_string());
+        }
+    }
     args.push("-filter_complex".into());
-    args.push(encoder::filter_graph(choice, &params, true));
+    args.push(match &cam_geom {
+        Some(g) => encoder::filter_graph_cam(choice, &params, 0, g),
+        None => encoder::filter_graph(choice, &params, true),
+    });
     args.extend(["-map".into(), "[v]".into()]);
     args.extend(encoder::encoder_args(choice, &params));
     for s in [
@@ -785,6 +833,9 @@ fn start(rec: &Arc<Recorder>, ctl: &mut Ctl, settings: &Settings) {
 
     let mut cmd = util::ffmpeg_command();
     cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if cam_geom.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
     let mut child = match util::spawn_in_job(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
@@ -798,13 +849,20 @@ fn start(rec: &Arc<Recorder>, ctl: &mut Ctl, settings: &Settings) {
         }
     };
     let pid = child.id();
+    if let (Some(g), Some(stdin)) = (&cam_geom, child.stdin.take()) {
+        rec.webcam.feed(stdin, g.w, g.h);
+    }
     log::info!(
         "FFmpeg session {session} started: {} {}x{}@{} via {:?}/{:?} (pid {pid})",
         mon.name, mon.width, mon.height, settings.fps, choice.kind, choice.path
     );
     log::debug!("ffmpeg args: {}", args.join(" "));
 
-    let path_s = if choice.path == FramePath::Zerocopy { "zerocopy" } else { "download" };
+    let path_s = match (&cam_geom, choice.path) {
+        (Some(g), _) => format!("cam{}x{}+{}+{}", g.w, g.h, g.x, g.y),
+        (None, FramePath::Zerocopy) => "zerocopy".into(),
+        (None, FramePath::Download) => "download".into(),
+    };
     {
         let fmt: Arc<str> =
             Arc::from(format!("{}x{}@{}/{}/{}", mon.width, mon.height, settings.fps, choice.kind.id(), path_s));
@@ -816,13 +874,18 @@ fn start(rec: &Arc<Recorder>, ctl: &mut Ctl, settings: &Settings) {
     rec.set_status(|s| {
         s.encoder = Some(choice.kind.id().to_string());
         s.encoder_label = Some(choice.kind.label().to_string());
-        s.zero_copy = choice.path == FramePath::Zerocopy;
+        s.zero_copy = choice.path == FramePath::Zerocopy && cam_geom.is_none();
     });
 
     ctl.running = Some(Running {
         session,
         pid,
-        key: format!("{}#{}/{}", run_key(settings), choice.kind.id(), path_s),
+        key: format!(
+            "{}#{}/{}",
+            run_key(settings),
+            choice.kind.id(),
+            if choice.path == FramePath::Zerocopy { "zerocopy" } else { "download" }
+        ),
     });
 
     // stdout: one CSV line per finished segment

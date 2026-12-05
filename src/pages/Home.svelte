@@ -11,6 +11,8 @@
   import VolumeX from "@lucide/svelte/icons/volume-x";
   import Mic from "@lucide/svelte/icons/mic";
   import MicOff from "@lucide/svelte/icons/mic-off";
+  import Camera from "@lucide/svelte/icons/camera";
+  import CameraOff from "@lucide/svelte/icons/camera-off";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Download from "@lucide/svelte/icons/download";
   import Play from "@lucide/svelte/icons/play";
@@ -95,12 +97,36 @@
         {#if st?.width}
           <span class="chip"><Monitor size={12} />{resLabel(st.width, st.height, st.fps)}</span>
         {/if}
-        <span class="chip" class:off={!s.desktopAudio}>
+        <button
+          class="chip toggle"
+          class:off={!s.desktopAudio}
+          aria-pressed={s.desktopAudio}
+          title={s.desktopAudio ? "Desktop audio is recorded. Click to turn it off." : "Desktop audio is off. Click to record it."}
+          onclick={() => app.update({ desktopAudio: !s.desktopAudio })}
+        >
           {#if s.desktopAudio}<Volume2 size={12} />{:else}<VolumeX size={12} />{/if}Desktop
-        </span>
-        <span class="chip" class:off={!s.micAudio}>
+        </button>
+        <button
+          class="chip toggle"
+          class:off={!s.micAudio}
+          aria-pressed={s.micAudio}
+          title={s.micAudio ? "Your mic is recorded. Click to mute it." : "Your mic is off. Click to record it."}
+          onclick={() => app.update({ micAudio: !s.micAudio })}
+        >
           {#if s.micAudio}<Mic size={12} />{:else}<MicOff size={12} />{/if}Mic
-        </span>
+        </button>
+        <button
+          class="chip toggle"
+          class:off={!s.webcam}
+          class:problem={s.webcam && !!st?.camera?.error}
+          aria-pressed={s.webcam}
+          title={s.webcam
+            ? (st?.camera?.error ?? "Your webcam is in the recording. Click to turn it off.")
+            : "Click to add your webcam to the recording."}
+          onclick={() => app.update({ webcam: !s.webcam })}
+        >
+          {#if s.webcam}<Camera size={12} />{:else}<CameraOff size={12} />{/if}Webcam
+        </button>
       </div>
     </div>
 
@@ -249,6 +275,27 @@
 
   .chip.off {
     color: var(--text-3);
+  }
+
+  .chip.toggle {
+    cursor: pointer;
+    transition:
+      background var(--t-fast) var(--ease),
+      color var(--t-fast) var(--ease);
+  }
+
+  .chip.toggle:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .chip.toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .chip.problem {
+    color: var(--warning);
   }
 
   .side {

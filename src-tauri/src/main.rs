@@ -174,8 +174,16 @@ async fn list_devices(app: AppHandle) -> Result<serde_json::Value, String> {
     let (_, monitors) = tauri::async_runtime::spawn_blocking(recorder::monitors::enumerate)
         .await
         .map_err(|e| e.to_string())?;
+    let cameras = tauri::async_runtime::spawn_blocking(recorder::webcam::list).await.map_err(|e| e.to_string())?;
     let (desk, mic) = app.state::<Arc<AudioEngine>>().device_names();
-    Ok(serde_json::json!({ "mics": mics, "monitors": monitors, "desktopDevice": desk, "micDevice": mic }))
+    Ok(serde_json::json!({ "mics": mics, "monitors": monitors, "cameras": cameras, "desktopDevice": desk, "micDevice": mic }))
+}
+
+/// The webcam's latest frame for the preview in Settings: `[w][h]` (u32 LE)
+/// then BGRA pixels, or nothing while the camera has no picture.
+#[tauri::command]
+fn webcam_preview(rec: State<'_, Arc<Recorder>>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(rec.webcam.preview())
 }
 
 /// Merges a partial settings object, persists it and applies it live.
@@ -221,8 +229,9 @@ fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings,
     });
 
     let paused = app.state::<Arc<Recorder>>().is_paused();
-    if (old.clip_length, old.fps, old.quality, &old.monitor, &old.encoder)
-        != (new.clip_length, new.fps, new.quality, &new.monitor, &new.encoder)
+    let cam = |s: &Settings| (s.webcam, s.webcam_device.clone(), s.webcam_size.clone(), s.webcam_position.clone(), s.webcam_mirror);
+    if (old.clip_length, old.fps, old.quality, &old.monitor, &old.encoder, cam(&old))
+        != (new.clip_length, new.fps, new.quality, &new.monitor, &new.encoder, cam(&new))
     {
         app.state::<Arc<Recorder>>().apply();
     }
@@ -559,6 +568,7 @@ fn main() {
             get_status,
             get_encoders,
             list_devices,
+            webcam_preview,
             update_settings,
             save_clip,
             toggle_recording,
