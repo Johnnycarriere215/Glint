@@ -4,171 +4,84 @@
 
 <h1 align="center">Glint</h1>
 
-<p align="center">Press a key. Keep the last 30 seconds. A fast, quiet clip recorder for Windows.</p>
+<p align="center"><b>Press a key. Keep the moment.</b><br>A fast, quiet clip recorder for Windows.</p>
 
 <p align="center">
-  <img alt="Platform: Windows 10 / 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-1f1f24">
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1f1f24">
-  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f1f24">
+  <a href="https://github.com/Johnnycarriere215/Medal-Replacement-Tool/releases/latest"><b>Download for Windows</b></a>
 </p>
 
-<!-- Screenshot: docs/hero.png (the Home screen) -->
-<!-- GIF: docs/save.gif (press F8 in a game → toast → clip in the Library) -->
+<p align="center">
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
+  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f1f24">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
+</p>
 
-Glint keeps a rolling buffer of your screen, desktop audio and microphone. Press **F8** and the
-last 30 seconds land in your Downloads folder as an MP4 in under a second, while recording carries on.
-No account, no uploads, no network access at all.
+---
 
-## Features
+Something great just happened in your game. With Glint running, you press **F8** and the last
+30 seconds are already saved as a video, sound and all. No recording to start beforehand, no
+waiting, no editing to find the good part.
 
-- **Instant replay:** the buffer is stream-copied on save (no re-encode), so a clip is on disk in about 0.3–0.9 s.
-- **GPU capture and encoding:** Desktop Duplication capture with NVENC, AMF or Quick Sync, falling back to x264.
-- **Three audio tracks:** a mix of desktop and mic (plays everywhere), plus separate Desktop and Microphone tracks for editing.
-- **Webcam overlay:** put your camera in any corner of your clips, small, medium or large, with a live preview in Settings.
-- **Accurate sync:** audio and video are timestamped on the same clock, and Glint calibrates your output device's delay itself.
-- **Your shortcuts:** F8 by default. Add more for "save the last 10 s", pause, mute mic, open Glint or open the Library.
-- **Library and trim:** thumbnails, hover scrubbing, search and sort. Trims are lossless when the cut lands on a keyframe and never overwrite the original.
-- **Stays out of the way:** lives in the tray, starts with Windows, and its toast never steals focus from a game.
+Glint sits quietly in your tray, uses almost none of your PC's power, and never asks you to make an
+account or upload anything. Your clips stay on your computer.
 
-## Install
+## What you get
 
-1. Download `Glint_1.1.0_x64-setup.exe` from Releases and run it. No admin rights needed.
-2. Glint starts in the tray and is already recording.
-3. Press **F8**. That's it: the clip is in Downloads.
+- **Instant clips.** Press F8 and the clip is saved in about a second, without interrupting your game.
+- **Your voice and your game.** Records your game audio and your microphone, kept on separate tracks
+  so you can adjust either one later.
+- **Your face, if you want it.** Add your webcam to a corner of your clips.
+- **Light on your PC.** Uses your graphics card to record, so your frame rate stays where it was.
+- **Clips at your fingertips.** Browse, play, trim and rename your clips in a built-in library.
+  Trimming never touches the original.
+- **Your keys, your way.** Change the clip key, or add more: save a shorter clip, pause, mute your mic.
+- **Private by design.** No account, no cloud, no tracking. Glint never connects to the internet.
 
-Open Glint from the Start menu or the tray icon. Closing the window (X) keeps it running in the tray;
-use **Quit** in the tray menu to exit completely.
+## Get started
 
-## Default hotkeys
+1. [Download the latest Glint installer](https://github.com/Johnnycarriere215/Medal-Replacement-Tool/releases/latest) and run it.
+   No admin rights needed.
+2. Glint appears in your system tray and starts recording right away.
+3. Play. When something happens worth keeping, press **F8**. The clip lands in your **Downloads** folder.
 
-| Key | Action |
-|---|---|
-| **F8** | Save the last 30 s (length set in Settings) |
-| *Add your own* | Save the last *N* s · Pause/resume · Mute/unmute mic · Open Glint · Open Library |
+Open Glint from the Start menu to see your clips or change settings: clip length (15 seconds to
+5 minutes), frame rate, quality, where clips are saved, and what gets recorded.
 
-In the Player: **Space/K** play/pause · **←/→** seek 1 s (Shift 5 s, Ctrl 1 frame) · **I/O** set in/out ·
-**M** mute · **F** fullscreen · **Ctrl+S** save trim · **Esc** close.
-In the Library: **Ctrl+F** or **/** to search.
+> Windows may show a SmartScreen warning the first time, because Glint is a new app without a
+> paid code-signing certificate. Click **More info → Run anyway**.
 
-## Settings explained
+## Questions
 
-| Group | Setting | What it does |
-|---|---|---|
-| Sources | Screen | Which monitor to record (a picker appears with more than one). |
-| | Webcam | On/off, camera, corner (click it in the preview), size, mirror. The camera stays on while Glint records. |
-| | Desktop / Microphone | On/off, 0–200 % volume, live level meters, microphone picker. Desktop, Mic and Webcam can also be toggled from Home. |
-| Recording | Clip length | 15 s – 5 min presets or any value from 5 to 600 s. |
-| | Frame rate | 30 / 60 / 120 / 144 fps. |
-| | Quality | Performance / Balanced / Quality (bitrate scales with resolution). |
-| | Encoder | Automatic (fastest working GPU encoder) or a fixed choice; *Re-test* re-runs detection. |
-| Hotkeys | Save clip + custom shortcuts | Click a field and press the keys. Conflicts are refused with a reason. |
-| Output | Folder | Downloads by default; clips are only ever written here. |
-| | File name | Pattern with `{date}`, `{time}` and `{length}`, with a live preview. |
-| General | Start with Windows, save sound, save notification, theme (System/Dark/Light), accent colour. | |
+**Is it really free?** Yes. Glint is free and open source.
 
-Settings live in `%APPDATA%\Glint\settings.json`; logs in `%LOCALAPPDATA%\Glint\logs` (rotating, 5 MB max).
+**Does it slow down my games?** In testing, no. Glint records with the video engine built into your
+graphics card (NVIDIA, AMD or Intel), so your game keeps its frame rate. Glint itself typically uses
+around 1% of your CPU.
 
-## How it works
+**Where do my clips go?** Your Downloads folder by default, as standard MP4 files that play anywhere:
+Windows Media Player, VLC, Discord, phones. You can choose another folder in Settings.
 
-```
- screen ──ddagrab (GPU)──► NVENC ──► 2 s .ts segments ──► %LOCALAPPDATA%\Glint\buffer
-                                       (oldest deleted: only clip length + 4 s kept)
+**Can I share clips?** Clips are regular video files, so drag them into Discord, a chat or any upload
+site you like.
 
- desktop audio ─WASAPI loopback─► RAM ring ┐  every sample stamped with QPC,
- microphone ────WASAPI capture──► RAM ring ┘  the same clock as the video frames
+**How do I close it?** Closing the window keeps Glint running in the tray so F8 keeps working.
+To exit completely, right-click the tray icon and choose **Quit**.
 
- F8 ──► newest segments joined with -c copy ─┐
-        audio sliced by timestamp → AAC ─────┴─► mux (Mixed, Desktop, Mic) ──► Downloads\Glint 2026-12-05 21-14-03.mp4
-```
+**How do I uninstall it?** Windows Settings → Apps → Glint → Uninstall.
 
-With the webcam on, the camera runs in its own FFmpeg process and Glint feeds its latest frame into
-the capture at a steady 30 fps, where it's overlaid on the screen before encoding. A camera that is
-slow, busy or unplugged can't stall the screen recording; it just drops out of the picture until it's back.
+## Build it yourself
 
-Nothing grows: the buffer is a fixed handful of small segment files and two fixed-size RAM rings.
-FFmpeg runs inside a Windows Job Object, so it can never outlive Glint, even after a crash.
-
-## Performance
-
-Measured on a laptop with an RTX 4050 (driver 591.66), recording 1080p60 with NVENC, Balanced quality.
-
-| Measure | Target | Measured |
-|---|---|---|
-| CPU while recording, window in tray | < 3 % | **0.8–1.0 %** of 8 logical cores (60 s average) |
-| Memory, app + WebView2 + FFmpeg | < 200 MB | **108 MB** private working set in the tray, ~150 MB with the window open |
-| Hotkey → file on disk, 30 s clip | < 1.5 s | **0.62 s** |
-| Hotkey → file on disk, 60 s clip | < 1.5 s | **0.80–0.88 s** |
-| Cold start → recording, hotkey live | < 1 s | **0.65 s** |
-| Open window from tray | < 150 ms | **34 ms** |
-| Game FPS while recording | no drop | no measurable drop (Geometry Dash held 239 FPS) |
-
-With the webcam overlay on, the screen frames are composited in system memory instead of going
-straight from capture to the encoder: expect about 2–3 % more CPU and ~80 MB more memory.
-
-Measure on your own machine with `powershell -ExecutionPolicy Bypass -File scripts/perf.ps1`.
-While the window is hidden its WebView is suspended and asked to drop to its low memory target,
-which is what keeps memory down; reopening resumes it in a few milliseconds.
-
-## Build from source
-
-Prerequisites: Windows 10/11, [Node.js 20+](https://nodejs.org), [Rust (stable, MSVC)](https://rustup.rs),
-and the Visual Studio C++ Build Tools. WebView2 ships with Windows 11 (the installer bootstraps it on Windows 10).
+Glint is built with [Tauri](https://tauri.app), Rust and Svelte, and records with [FFmpeg](https://ffmpeg.org).
+You'll need Node.js 20+, Rust and the Visual Studio C++ Build Tools.
 
 ```powershell
-git clone <this repo>
-cd Medal-Replacement-Tool
-npm i
-npm run ffmpeg          # downloads the FFmpeg sidecar into src-tauri/binaries/
-npm run tauri dev       # run with hot reload
-npm run tauri build     # installer → src-tauri/target/release/bundle/nsis/
+npm install
+npm run ffmpeg       # downloads FFmpeg
+npm run tauri dev    # run it
+npm run tauri build  # make the installer
 ```
-
-FFmpeg goes in `src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe` (the script puts it there; any
-recent GPL build with `ddagrab` works). Other scripts: `npm run icons` regenerates every icon from
-`scripts/gen-icons.mjs`; `npm run sound` regenerates the save tick.
-
-To run a dev build next to an installed Glint, set `GLINT_PROFILE=dev`: it gets its own settings,
-buffer, logs and WebView data, and doesn't touch the installed copy.
-
-## Troubleshooting
-
-**Black or frozen capture.** Desktop Duplication pauses while the display is off, locked, or showing a
-UAC/secure prompt; Glint reconnects by itself within ~2 s when it's back. If it stays black, set Encoder
-to a different option in Settings, or update your GPU driver (NVENC needs NVIDIA driver 570+).
-
-**The hotkey does nothing.** Another app has already registered that key (Settings → Hotkeys shows an
-error under the field). Pick a different key, or close the other app.
-
-**No audio in clips.** Check that Desktop audio / Microphone are on in Settings and that the meters move.
-Glint follows the Windows *default* output; if you switched devices, it picks the new one up automatically.
-
-**Antivirus warning.** Glint is unsigned and bundles `ffmpeg.exe`, which some scanners flag heuristically.
-Both are built from public sources (see *Build from source*); allow-list the install folder
-(`%LOCALAPPDATA%\Programs\Glint`) if needed.
-
-**No toast in a game.** The toast is skipped while a game runs in exclusive fullscreen (it would
-minimise the game). The save sound still plays.
-
-## FAQ
-
-**Does Glint upload anything or need an account?** No. It makes no network requests at all.
-
-**Where are my clips?** Downloads (or the folder you chose), named `Glint 2026-12-05 21-14-03.mp4`.
-
-**Why three audio tracks?** Most players play the first (the mix). Editors like Premiere, Resolve
-or Shotcut see Desktop and Microphone separately, so you can adjust or drop either one.
-
-**How much disk does the buffer use?** Roughly clip length + 4 s of video: about 85 MB for 30 s at 1080p60.
-
-**Does it lower my FPS?** Capture and encoding run on the GPU's dedicated video engine; in testing the
-game frame rate was unchanged.
-
-**How do I uninstall?** Windows Settings → Apps → Glint → Uninstall.
 
 ## License
 
-Glint is MIT licensed (see [LICENSE](LICENSE)).
-
-Glint bundles [FFmpeg](https://ffmpeg.org), a separate program under the GNU GPL v3 (this build includes
-libx264), from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds). It runs as an independent
-process, and its license is installed as `licenses\FFMPEG-LICENSE.txt`.
+Glint is released under the [MIT license](LICENSE). It includes FFmpeg, which is licensed separately
+under the GPL; its license is installed alongside Glint.
