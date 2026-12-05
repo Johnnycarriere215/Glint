@@ -7,13 +7,17 @@
 <p align="center"><b>Press a key. Keep the moment.</b><br>A fast, quiet clip recorder for Windows.</p>
 
 <p align="center">
-  <a href="https://github.com/Johnnycarriere215/Medal-Replacement-Tool/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/Johnnycarriere215/Glint/releases/latest"><b>Download for Windows</b></a>
 </p>
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
   <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="820" alt="Glint's Home screen: recording the last 30 seconds, with a Save clip now button">
 </p>
 
 ---
@@ -37,9 +41,22 @@ account or upload anything. Your clips stay on your computer.
 - **Your keys, your way.** Change the clip key, or add more: save a shorter clip, pause, mute your mic.
 - **Private by design.** No account, no cloud, no tracking. Glint never connects to the internet.
 
+## A look around
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/settings.png" alt="Settings, Sources: screen, webcam, desktop audio and microphone"></td>
+    <td width="50%"><img src="docs/screenshots/home-light.png" alt="Home screen in the light theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Choose what gets recorded: screen, webcam, game audio, mic</sub></td>
+    <td align="center"><sub>Light or dark, following Windows</sub></td>
+  </tr>
+</table>
+
 ## Get started
 
-1. [Download the latest Glint installer](https://github.com/Johnnycarriere215/Medal-Replacement-Tool/releases/latest) and run it.
+1. [Download the latest Glint installer](https://github.com/Johnnycarriere215/Glint/releases/latest) and run it.
    No admin rights needed.
 2. Glint appears in your system tray and starts recording right away.
 3. Play. When something happens worth keeping, press **F8**. The clip lands in your **Downloads** folder.
