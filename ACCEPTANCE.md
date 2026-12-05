@@ -1,0 +1,36 @@
+# Glint 1.0.0: acceptance checklist
+
+Tested on 2026-12-04/05 on the build machine: Windows 11 (build 26300), RTX 4050 Laptop GPU
+(driver 591.66), Realtek audio, one 1920×1080 display. "Not verified" means the hardware or
+setup wasn't available here, not that it failed.
+
+| # | Criterion | Result | Evidence |
+|---|---|---|---|
+| 1 | Installer → launches to tray → recording starts → F8 → MP4 in Downloads, no config | **Pass** (on this PC; not on a clean machine) | NSIS installer (`/S`, per-user, no UAC) installed to `%LOCALAPPDATA%\Programs\Glint`; first launch went to the tray recording NVENC 1080p60; F8 saved `Downloads\Glint 2026-12-05 09-10-18.mp4` in 617 ms. Settings from earlier builds were present, so a truly fresh profile wasn't exercised. |
+| 2 | Clip is the selected length (±0.5 s); plays in Media Player, VLC, Discord | **Pass** for length; players **not verified** | 30 s → 30.00–30.02 s (6 clips), 15 s → 15.01–15.02 s, 60 s → 60.00–60.02 s, video and audio streams equal length. A static-screen bug (video up to 1.2 s short) was found and fixed (`flush_packets` on the segment writer, NVENC `-delay 0`). Files are H.264 + AAC MP4 with `faststart`, the format all three accept, but they weren't opened in each player. |
+| 3 | Desktop and mic audio present and in sync with video (< 50 ms) | **Pass** | Noise-probe measurement: desktop audio −2.7 ms vs video. Loopback delay (+109.5 ms on this Realtek output) is self-calibrated per device. Confirmed by the user ("sound is synced"). |
+| 4 | Turning mic or desktop audio off removes it from the next clip | **Pass** | Mic off → clip had only a *Desktop* track; desktop off + mic on → only *Microphone*; both off → video only. |
+| 5 | Clip length / hotkey / fps changes apply without restart | **Pass** | Changed to 15 s + 30 fps live → next clip 15.02 s at 30 fps. Hotkey changed to Ctrl+Shift+S and custom shortcuts added, all live. |
+| 6 | Spamming F8 5× saves 5 valid files with unique names | **Pass** | 5 saves 120 ms apart → `…08-48-18.mp4` and `(2)`…`(5)`, each 30.00–30.02 s, 4 streams, zero decode errors. |
+| 7 | Library shows clips, thumbnails load fast, trim saves a correct new file | **Pass** | Library: search, sort, thumbnails, hover scrub, rename, delete-to-Recycle-Bin with confirm. Lossless trim of 10 s in 0.19 s starting exactly on frame 360 (6.000 s); re-encode trim with mic muted kept only the desktop track; names `(trimmed)`, `(trimmed) (2)`, never overwriting. |
+| 8 | Closing hides to tray; Quit kills FFmpeg and cleans the temp buffer | **Pass** | Close → window hidden, process and recording continue. Quit (`glint.exe --quit`, the same exit path as the tray's Quit) → Glint and FFmpeg gone in < 1 s, buffer 3 files → 0. Force-killing Glint also leaves no FFmpeg (Job Object). |
+| 9 | Works on Windows 10 (Acrylic) and Windows 11 (Mica) | Windows 11 **Pass**; Windows 10 **not verified** | Mica applied on Windows 11. The Acrylic fallback is implemented (build < 22000 or Mica failure) but no Windows 10 machine was available. |
+| 10 | Works with NVIDIA, AMD, Intel and no-GPU-encoder machines | NVIDIA **Pass**; x264 **partly verified**; AMD / Intel **not verified** | NVENC zero-copy in daily use. x264 passes the startup 1-frame test and is selected when forced in Settings (`libx264 -preset ultrafast`), but a full-length x264 recording wasn't checked here, because it would load the CPU while the PC was in use. Each encoder is probed at startup and failures fall through to the next; no AMD or Intel GPU was available. |
+| 11 | Performance targets met and reported | **Pass** | 0.8–1.0 % CPU, 108 MB (tray) / ~150 MB (window open), save 0.62 s (30 s) / 0.80–0.88 s (60 s), cold start 0.65 s, window open 34 ms. See README → Performance. |
+| 12 | No console windows ever flash | **Pass** | Every FFmpeg process (recorder, saves, trims, thumbnails, encoder tests) is spawned with `CREATE_NO_WINDOW` inside the Job Object; its console host runs with no window. |
+
+## NEVER-DO list
+
+| Rule | Status |
+|---|---|
+| No video re-encode on normal save | Kept: segments joined with `-c copy`; only audio is encoded. |
+| No growing buffer file / unlimited segments | Kept: 2 s segments, older than clip length + 4 s deleted. |
+| Never block the UI or the hotkey handler | Kept: saves, trims and shortcut actions run on background threads. |
+| No Electron / OBS / web capture | Kept: Tauri + FFmpeg `ddagrab` + WASAPI. |
+| No CDN | Kept: Inter, Lucide and all assets are bundled; CSP allows only local sources. |
+| Never overwrite or delete a clip without confirmation | Kept: trims and renames use unique names; delete asks first and uses the Recycle Bin. |
+| Save only into the chosen folder | Kept: clips are written only to the output folder (recreated if it was deleted). |
+| No telemetry, accounts, uploads or network calls | Kept: the app makes no network requests. (Building from source downloads FFmpeg once.) |
+| No stock-looking UI | Kept: custom controls throughout (select, segmented, slider, meters, dialogs, menus). |
+| No orphan FFmpeg | Kept: Job Object with kill-on-close. |
+| Don't skip the checklist | This file. |

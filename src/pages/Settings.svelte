@@ -1,0 +1,756 @@
+<script lang="ts">
+  import { onDestroy } from "svelte";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { app } from "../lib/state.svelte";
+  import { api, on, errText, type BindAction, type Keybind, type Quality, type Settings } from "../lib/api";
+  import { ACCENTS } from "../lib/theme";
+  import { slide } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
+  import { ms } from "../lib/motion";
+  import { resLabel } from "../lib/format";
+  import Section from "../components/ui/Section.svelte";
+  import Row from "../components/ui/Row.svelte";
+  import Toggle from "../components/ui/Toggle.svelte";
+  import Segmented from "../components/ui/Segmented.svelte";
+  import Slider from "../components/ui/Slider.svelte";
+  import Select from "../components/ui/Select.svelte";
+  import Meter from "../components/ui/Meter.svelte";
+  import ShortcutRecorder from "../components/ShortcutRecorder.svelte";
+  import Plus from "@lucide/svelte/icons/plus";
+  import X from "@lucide/svelte/icons/x";
+  import Video from "@lucide/svelte/icons/video";
+  import AudioLines from "@lucide/svelte/icons/audio-lines";
+  import Keyboard from "@lucide/svelte/icons/keyboard";
+  import FolderOutput from "@lucide/svelte/icons/folder-output";
+  import Settings2 from "@lucide/svelte/icons/settings-2";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Check from "@lucide/svelte/icons/check";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import Pipette from "@lucide/svelte/icons/pipette";
+
+  const s = $derived(app.settings!);
+
+  // ------------------------------------------------------------ helpers
+  /** Saves a change; shows the backend's message if it was refused. */
+  async function set(patch: Partial<Settings>) {
+    const err = await app.update(patch);
+    if (err) app.flash(err, "error");
+  }
+
+  const NAV = [
+    { id: "recording", label: "Recording" },
+    { id: "audio", label: "Audio" },
+    { id: "hotkeys", label: "Hotkeys" },
+    { id: "output", label: "Output" },
+    { id: "general", label: "General" },
+  ];
+
+  // ------------------------------------------------------------ recording
+  const MIN_CLIP = 5;
+  const MAX_CLIP = 600;
+  const PRESETS = [15, 30, 60, 120, 300];
+  const presetLabel = (v: number) => (v < 60 ? `${v}s` : `${v / 60}m`);
+  let customMode = $state(false);
+  const isCustom = $derived(customMode || !PRESETS.includes(s.clipLength));
+  let customText = $derived(String(s.clipLength));
+  let customField = $state<HTMLInputElement>();
+
+  function pickLength(v: number | "custom") {
+    if (v === "custom") {
+      customMode = true;
+      queueMicrotask(() => customField?.select());
+      return;
+    }
+    customMode = false;
+    set({ clipLength: v });
+  }
+
+  function commitCustom() {
+    const n = Math.round(Number(customText.replace(/[^\d.]/g, "")));
+    if (!Number.isFinite(n) || n <= 0) {
+      customText = String(s.clipLength);
+      return;
+    }
+    const v = Math.min(MAX_CLIP, Math.max(MIN_CLIP, n));
+    customText = String(v);
+    if (v !== s.clipLength) set({ clipLength: v });
+  }
+
+  const lengthWords = (v: number) => {
+    const m = Math.floor(v / 60);
+    const r = v % 60;
+    if (!m) return `${v} seconds`;
+    return `${m} minute${m > 1 ? "s" : ""}${r ? ` ${r} seconds` : ""}`;
+  };
+
+  // Rough buffer cost so long lengths are a conscious choice.
+  const cost = $derived.by(() => {
+    const sources = (s.desktopAudio ? 1 : 0) + (s.micAudio ? 1 : 0);
+    const ram = ((s.clipLength + 6) * 48000 * 2 * 2 * sources) / 1048576;
+    const w = app.status?.width || 1920;
+    const h = app.status?.height || 1080;
+    const mbps = { performance: 12, balanced: 20, quality: 35 }[s.quality] * ((w * h) / (1920 * 1080)) * Math.sqrt(s.fps / 60);
+    const disk = ((s.clipLength + 4) * mbps) / 8;
+    return { ram: Math.max(1, Math.round(ram)), disk: Math.round(disk) };
+  });
+
+  const QUALITY: { value: Quality; label: string; hint: string }[] = [
+    { value: "performance", label: "Performance", hint: "Smallest files, lightest on the GPU" },
+    { value: "balanced", label: "Balanced", hint: "Great quality at a sensible size" },
+    { value: "quality", label: "Quality", hint: "Sharpest picture, larger files" },
+  ];
+  const qualityHint = $derived(QUALITY.find((q) => q.value === s.quality)?.hint ?? "");
+
+  const encoderOptions = $derived([
+    { value: "auto", label: "Automatic", detail: app.status?.encoderLabel ? `Using ${app.status.encoderLabel}` : "Fastest available" },
+    ...app.encoders.map((e) => ({ value: e.id, label: e.label, detail: e.available ? undefined : "Not available on this PC", disabled: !e.available })),
+  ]);
+
+  const monitorOptions = $derived([
+    { value: "primary", label: "Primary display" },
+    ...app.monitors.map((m, i) => ({
+      value: m.id,
+      label: `Display ${i + 1}${m.primary ? " (primary)" : ""}`,
+      detail: `${m.width}×${m.height} · ${m.adapterName}`,
+    })),
+  ]);
+
+  let redetecting = $state(false);
+  async function redetect() {
+    redetecting = true;
+    try {
+      await api.redetect();
+      app.flash("Testing encoders… recording restarts in a moment.");
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      setTimeout(() => (redetecting = false), 1500);
+    }
+  }
+
+  // ------------------------------------------------------------ audio
+  let levels = $state({ desktop: 0, mic: 0 });
+  const offLevels = on("levels", (l) => (levels = l));
+  $effect(() => {
+    api.setMeters(app.visible);
+    return () => api.setMeters(false);
+  });
+  onDestroy(offLevels);
+  app.refreshDevices();
+
+  const micOptions = $derived([
+    { value: "default", label: "Windows default", detail: app.mics.find((m) => m.isDefault)?.name },
+    ...app.mics.map((m) => ({ value: m.id, label: m.name })),
+  ]);
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+  // ------------------------------------------------------------ hotkeys
+  const ACTIONS: { value: BindAction; label: string; detail: string }[] = [
+    { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
+    { value: "pause", label: "Pause / resume recording", detail: "Stops buffering until pressed again" },
+    { value: "mic", label: "Mute / unmute microphone", detail: "Turns the mic track off or on" },
+    { value: "show", label: "Open Glint", detail: "Brings this window to the front" },
+    { value: "library", label: "Open Library", detail: "Jumps straight to your clips" },
+  ];
+  const binds = $derived(s.keybinds ?? []);
+  let draft = $state<{ action: BindAction; seconds: number } | null>(null);
+
+  /** Glint's other shortcuts, to refuse duplicates while recording. */
+  function takenBy(except: number | "main" | "draft") {
+    return (accel: string) => {
+      const a = accel.toLowerCase();
+      if (except !== "main" && s.hotkey.toLowerCase() === a) return `${accel} already saves clips.`;
+      const i = binds.findIndex((b, j) => j !== except && b.accel.toLowerCase() === a);
+      if (i >= 0) return `${accel} is already used by "${ACTIONS.find((x) => x.value === binds[i].action)?.label}".`;
+      return null;
+    };
+  }
+
+  async function saveBinds(next: Keybind[]) {
+    await set({ keybinds: next });
+  }
+
+  function patchBind(i: number, patch: Partial<Keybind>) {
+    saveBinds(binds.map((b, j) => (j === i ? { ...b, ...patch } : b)));
+  }
+
+  function addDraft() {
+    const used = new Set(binds.map((b) => b.action));
+    const first = ACTIONS.find((a) => a.value !== "save" && !used.has(a.value))?.value ?? "save";
+    draft = { action: first, seconds: Math.min(15, s.clipLength) };
+  }
+
+  function secondsField(v: string) {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) && n > 0 ? Math.min(MAX_CLIP, Math.max(MIN_CLIP, n)) : 0;
+  }
+
+  const bindError = (i: number) => {
+    const st = app.hotkey.binds?.[i];
+    return st && st.accel.toLowerCase() === binds[i]?.accel.toLowerCase() && !st.ok ? st.error : null;
+  };
+
+  // ------------------------------------------------------------ output
+  const usingDownloads = $derived(!s.outputDir.trim());
+  async function chooseFolder() {
+    const dir = await openDialog({ directory: true, defaultPath: app.outputDir, title: "Choose where clips are saved" }).catch(() => null);
+    if (typeof dir === "string" && dir) set({ outputDir: dir });
+  }
+
+  let pattern = $derived(s.filenamePattern);
+  const preview = $derived.by(() => {
+    const d = new Date();
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const date = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+    const time = `${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
+    const stem = (pattern.trim() || "Glint {date} {time}")
+      .replaceAll("{date}", date)
+      .replaceAll("{time}", time)
+      .replaceAll("{length}", `${s.clipLength}s`)
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
+      .trim();
+    return `${stem || "Glint"}.mp4`;
+  });
+  let patternField = $state<HTMLInputElement>();
+  function commitPattern() {
+    const v = pattern.trim();
+    if (!v) pattern = s.filenamePattern;
+    else if (v !== s.filenamePattern) set({ filenamePattern: v });
+  }
+  function insertToken(t: string) {
+    const el = patternField;
+    if (!el) return;
+    const a = el.selectionStart ?? pattern.length;
+    const b = el.selectionEnd ?? pattern.length;
+    pattern = pattern.slice(0, a) + t + pattern.slice(b);
+    queueMicrotask(() => {
+      el.focus();
+      el.setSelectionRange(a + t.length, a + t.length);
+    });
+  }
+
+  // ------------------------------------------------------------ general
+  let customAccent = $state<HTMLInputElement>();
+  const isPresetAccent = $derived(ACCENTS.some((a) => a.toLowerCase() === s.accent.toLowerCase()));
+</script>
+
+<div class="settings">
+  <header class="head">
+    <h1 class="title">Settings</h1>
+    <nav class="jump" aria-label="Sections">
+      {#each NAV as n (n.id)}
+        <button class="btn ghost sm" onclick={() => document.getElementById(n.id)?.scrollIntoView({ behavior: "smooth" })}>{n.label}</button>
+      {/each}
+    </nav>
+  </header>
+
+  <!-- ====================================================== Recording -->
+  <Section id="recording" title="Recording" icon={Video}>
+    <Row label="Clip length" description="How much is kept when you save. Saves the last {lengthWords(s.clipLength)}.">
+      <Segmented
+        label="Clip length"
+        options={[...PRESETS.map((v) => ({ value: v as number | "custom", label: presetLabel(v) })), { value: "custom", label: "Custom" }]}
+        value={isCustom ? "custom" : s.clipLength}
+        onchange={pickLength}
+      />
+      {#snippet below()}
+        {#if isCustom}
+          <div class="custom">
+            <label class="custom-field">
+              <input
+                bind:this={customField}
+                class="field num"
+                inputmode="numeric"
+                aria-label="Custom clip length in seconds"
+                bind:value={customText}
+                onblur={commitCustom}
+                onchange={commitCustom}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+                  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                    e.preventDefault();
+                    const n = (Number(customText) || s.clipLength) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1);
+                    customText = String(Math.min(MAX_CLIP, Math.max(MIN_CLIP, n)));
+                  }
+                }}
+              />
+              <span class="unit">seconds</span>
+            </label>
+            <span class="caption">Any length from {MIN_CLIP} seconds to {MAX_CLIP / 60} minutes.</span>
+          </div>
+        {/if}
+        <p class="caption faint cost">
+          Buffer uses about {cost.ram} MB of memory for audio and up to {cost.disk} MB of temporary disk space.
+        </p>
+      {/snippet}
+    </Row>
+
+    <Row label="Frame rate" description="Higher is smoother; your display's refresh rate is the useful maximum.">
+      <Segmented
+        label="Frame rate"
+        options={[30, 60, 120, 144].map((v) => ({ value: v, label: `${v}` }))}
+        value={s.fps}
+        onchange={(v) => set({ fps: v })}
+      />
+    </Row>
+
+    <Row label="Quality" description={qualityHint}>
+      <Segmented label="Quality" options={QUALITY} value={s.quality} onchange={(v) => set({ quality: v })} />
+    </Row>
+
+    {#if app.monitors.length > 1}
+      <Row label="Display" description="Which screen is recorded.">
+        <Select label="Display" options={monitorOptions} value={s.monitor} onchange={(v) => set({ monitor: v })} />
+      </Row>
+    {/if}
+
+    <Row
+      label="Encoder"
+      description={app.status?.width
+        ? `Recording ${resLabel(app.status.width, app.status.height, app.status.fps)}${app.status.zeroCopy ? " · GPU zero-copy" : ""}`
+        : "Glint tests your GPU's encoders and picks the fastest."}
+    >
+      <button class="btn ghost sm" onclick={redetect} disabled={redetecting} title="Test every encoder again">
+        <RotateCcw size={14} />Re-test
+      </button>
+      <Select label="Encoder" options={encoderOptions} value={s.encoder} onchange={(v) => set({ encoder: v })} width={220} />
+    </Row>
+  </Section>
+
+  <!-- ====================================================== Audio -->
+  <Section id="audio" title="Audio" icon={AudioLines}>
+    <Row
+      label="Desktop audio"
+      description={app.desktopDevice ? `${app.desktopDevice} · follows your Windows output` : "Everything you hear, from your default output"}
+    >
+      <Slider
+        label="Desktop volume"
+        value={s.desktopVolume}
+        min={0}
+        max={2}
+        step={0.05}
+        format={pct}
+        disabled={!s.desktopAudio}
+        onchange={(v) => set({ desktopVolume: v })}
+      />
+      <Toggle label="Record desktop audio" checked={s.desktopAudio} onchange={(v) => set({ desktopAudio: v })} />
+      {#snippet below()}
+        <Meter level={levels.desktop} muted={!s.desktopAudio} />
+      {/snippet}
+    </Row>
+
+    <Row label="Microphone" description={app.micDevice && s.micAudio ? `Recording from ${app.micDevice}` : "Your voice, on its own track"}>
+      <Slider
+        label="Microphone volume"
+        value={s.micVolume}
+        min={0}
+        max={2}
+        step={0.05}
+        format={pct}
+        disabled={!s.micAudio}
+        onchange={(v) => set({ micVolume: v })}
+      />
+      <Toggle label="Record microphone" checked={s.micAudio} onchange={(v) => set({ micAudio: v })} />
+      {#snippet below()}
+        <Meter level={levels.mic} muted={!s.micAudio} />
+      {/snippet}
+    </Row>
+
+    <Row label="Microphone device">
+      <Select label="Microphone device" options={micOptions} value={s.micDevice} onchange={(v) => set({ micDevice: v })} width={300} disabled={!s.micAudio} />
+    </Row>
+    <p class="note caption faint">
+      Clips get three audio tracks: a mix (plays by default), desktop only, and microphone only. Volume applies to clips you save
+      from now on.
+    </p>
+  </Section>
+
+  <!-- ====================================================== Hotkeys -->
+  <Section id="hotkeys" title="Hotkeys" icon={Keyboard}>
+    <Row label="Save clip" description="Saves the last {lengthWords(s.clipLength)}. Works everywhere, even in fullscreen games.">
+      <ShortcutRecorder accel={app.hotkey.accelerator} taken={takenBy("main")} onrecord={(a) => set({ hotkey: a })} />
+      {#snippet below()}
+        {#if !app.hotkey.ok && app.hotkey.error}
+          <p class="msg error"><TriangleAlert size={14} />{app.hotkey.error}</p>
+        {/if}
+      {/snippet}
+    </Row>
+
+    {#each binds as b, i (b.accel.toLowerCase())}
+      <div class="bind row-like" transition:slide={{ duration: ms(180), easing: cubicOut }}>
+        <div class="bind-main">
+          <Select
+            label="Action"
+            options={ACTIONS}
+            value={b.action}
+            width={232}
+            onchange={(v) => patchBind(i, { action: v, seconds: v === "save" ? b.seconds || Math.min(15, s.clipLength) : 0 })}
+          />
+          {#if b.action === "save"}
+            <label class="secs">
+              <span class="caption">last</span>
+              <input
+                class="field num"
+                inputmode="numeric"
+                aria-label="Seconds to save"
+                value={b.seconds || s.clipLength}
+                onchange={(e) => patchBind(i, { seconds: secondsField(e.currentTarget.value) })}
+                onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+              />
+              <span class="caption">s</span>
+            </label>
+          {/if}
+          <div class="spacer"></div>
+          <ShortcutRecorder accel={b.accel} taken={takenBy(i)} onrecord={(a) => patchBind(i, { accel: a })} />
+          <button class="icon-btn remove" title="Remove shortcut" aria-label="Remove shortcut" onclick={() => saveBinds(binds.filter((_, j) => j !== i))}>
+            <X size={15} />
+          </button>
+        </div>
+        {#if bindError(i)}
+          <p class="msg error"><TriangleAlert size={14} />{bindError(i)}</p>
+        {:else if b.action === "save" && b.seconds > s.clipLength}
+          <p class="msg warn"><TriangleAlert size={14} />Glint only keeps the last {s.clipLength} seconds, so this saves {s.clipLength}s. Raise the clip length to save more.</p>
+        {/if}
+      </div>
+    {/each}
+
+    {#if draft}
+      <div class="bind row-like" transition:slide={{ duration: ms(180), easing: cubicOut }}>
+        <div class="bind-main">
+          <Select label="Action" options={ACTIONS} value={draft.action} width={232} onchange={(v) => draft && (draft.action = v)} />
+          {#if draft.action === "save"}
+            <label class="secs">
+              <span class="caption">last</span>
+              <input
+                class="field num"
+                inputmode="numeric"
+                aria-label="Seconds to save"
+                value={draft.seconds}
+                onchange={(e) => draft && (draft.seconds = secondsField(e.currentTarget.value))}
+              />
+              <span class="caption">s</span>
+            </label>
+          {/if}
+          <div class="spacer"></div>
+          <ShortcutRecorder
+            accel={null}
+            autostart
+            changeLabel="Set shortcut"
+            taken={takenBy("draft")}
+            oncancel={() => {}}
+            onrecord={async (a) => {
+              const d = draft;
+              draft = null;
+              if (d) await saveBinds([...binds, { action: d.action, accel: a, seconds: d.action === "save" ? d.seconds : 0 }]);
+            }}
+          />
+          <button class="icon-btn remove" title="Cancel" aria-label="Cancel" onclick={() => (draft = null)}><X size={15} /></button>
+        </div>
+      </div>
+    {/if}
+
+    <div class="add row-like">
+      <button class="btn ghost sm" onclick={addDraft} disabled={!!draft || binds.length >= 16}><Plus size={14} />Add shortcut</button>
+      <span class="caption faint">Save a shorter clip, pause recording, mute your mic, or open Glint, each with its own key.</span>
+    </div>
+  </Section>
+
+  <!-- ====================================================== Output -->
+  <Section id="output" title="Output" icon={FolderOutput}>
+    <Row label="Save clips to" description={app.outputDir}>
+      {#if !usingDownloads}
+        <button class="btn ghost sm" onclick={() => set({ outputDir: "" })}>Use Downloads</button>
+      {/if}
+      <button class="btn sm" onclick={() => api.openFolder()} title="Open in Explorer"><FolderOpen size={14} />Open</button>
+      <button class="btn sm" onclick={chooseFolder}>Change…</button>
+    </Row>
+    <Row label="File name" stacked>
+      <input
+        bind:this={patternField}
+        class="field pattern"
+        spellcheck="false"
+        aria-label="File name pattern"
+        bind:value={pattern}
+        onblur={commitPattern}
+        onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+      />
+      {#snippet below()}
+        <div class="tokens">
+          {#each ["{date}", "{time}", "{length}"] as t (t)}
+            <button class="chip token" onmousedown={(e) => e.preventDefault()} onclick={() => insertToken(t)}>{t}</button>
+          {/each}
+          <span class="caption preview">→ <span class="num">{preview}</span></span>
+        </div>
+        <p class="caption faint">Clips never overwrite each other: a number is added if a name is taken.</p>
+      {/snippet}
+    </Row>
+  </Section>
+
+  <!-- ====================================================== General -->
+  <Section id="general" title="General" icon={Settings2}>
+    <Row label="Start with Windows" description="Glint starts in the tray and records right away.">
+      <Toggle label="Start with Windows" checked={s.startWithWindows} onchange={(v) => set({ startWithWindows: v })} />
+    </Row>
+    <Row label="Save sound" description="A short tick when a clip is saved.">
+      <Toggle label="Save sound" checked={s.saveSound} onchange={(v) => set({ saveSound: v })} />
+    </Row>
+    <Row label="Save notification" description="A small preview in the corner. Hidden in exclusive-fullscreen games.">
+      <Toggle label="Save notification" checked={s.showToast} onchange={(v) => set({ showToast: v })} />
+    </Row>
+    <Row label="Appearance">
+      <Segmented
+        label="Appearance"
+        options={[
+          { value: "system", label: "System" },
+          { value: "dark", label: "Dark" },
+          { value: "light", label: "Light" },
+        ]}
+        value={s.theme}
+        onchange={(v) => set({ theme: v })}
+      />
+    </Row>
+    <Row label="Accent color">
+      <div class="swatches" role="radiogroup" aria-label="Accent color">
+        {#each ACCENTS as a (a)}
+          <button
+            class="swatch"
+            role="radio"
+            aria-checked={a.toLowerCase() === s.accent.toLowerCase()}
+            aria-label={a}
+            style:--c={a}
+            onclick={() => set({ accent: a })}
+          >
+            {#if a.toLowerCase() === s.accent.toLowerCase()}<Check size={12} strokeWidth={3} />{/if}
+          </button>
+        {/each}
+        <button
+          class="swatch custom-swatch"
+          class:on={!isPresetAccent}
+          style:--c={isPresetAccent ? "transparent" : s.accent}
+          aria-label="Custom color"
+          title="Custom color"
+          onclick={() => customAccent?.click()}
+        >
+          {#if isPresetAccent}<Pipette size={12} />{:else}<Check size={12} strokeWidth={3} />{/if}
+        </button>
+        <input
+          bind:this={customAccent}
+          class="color-input"
+          type="color"
+          tabindex="-1"
+          aria-hidden="true"
+          value={s.accent}
+          onchange={(e) => set({ accent: e.currentTarget.value.toUpperCase() })}
+        />
+      </div>
+    </Row>
+  </Section>
+
+  <footer class="about caption faint">
+    Glint {app.version} · Uses FFmpeg (GPL). Settings are saved automatically.
+  </footer>
+</div>
+
+<style>
+  .settings {
+    max-width: 760px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+  }
+
+  .head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .jump {
+    display: flex;
+    gap: 2px;
+  }
+
+  .custom {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+
+  .custom-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .custom-field input {
+    width: 132px;
+    padding-right: 64px;
+  }
+
+  .unit {
+    position: absolute;
+    right: 10px;
+    font-size: 12px;
+    color: var(--text-3);
+    pointer-events: none;
+  }
+
+  .cost {
+    margin: 0;
+  }
+
+  .note {
+    padding: 0 16px 14px;
+  }
+
+  .msg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .msg :global(svg) {
+    flex: none;
+  }
+
+  .msg.error {
+    color: var(--danger);
+  }
+
+  .msg.warn {
+    color: var(--warning);
+  }
+
+  .row-like {
+    padding: 12px 16px;
+    box-shadow: inset 0 1px 0 var(--hairline);
+  }
+
+  .bind-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .bind .msg {
+    margin-top: 8px;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .secs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .secs input {
+    width: 56px;
+    text-align: center;
+  }
+
+  .remove:hover {
+    color: var(--danger);
+  }
+
+  .add {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .pattern {
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .tokens {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+
+  .token {
+    font-family: var(--mono);
+    font-size: 11px;
+    transition: background var(--t-fast) var(--ease);
+  }
+
+  .token:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .preview {
+    margin-left: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .swatches {
+    position: relative;
+    display: flex;
+    gap: 8px;
+  }
+
+  .swatch {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    color: #fff;
+    background: var(--c);
+    box-shadow:
+      inset 0 0 0 1px rgba(0, 0, 0, 0.15),
+      inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    transition: transform var(--t-fast) var(--ease);
+  }
+
+  .swatch:hover {
+    transform: scale(1.1);
+  }
+
+  .swatch[aria-checked="true"],
+  .custom-swatch.on {
+    box-shadow:
+      0 0 0 2px var(--pane),
+      0 0 0 4px var(--c);
+  }
+
+  .custom-swatch:not(.on) {
+    color: var(--text-2);
+    background: conic-gradient(from 0deg, #ff5a52, #f5a524, #2fbf71, #14b8c4, #4c8dff, #7c5cff, #e356a8, #ff5a52);
+  }
+
+  .custom-swatch:not(.on) :global(svg) {
+    color: #fff;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5));
+  }
+
+  .color-input {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 22px;
+    height: 22px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .about {
+    text-align: center;
+  }
+</style>

@@ -1,0 +1,215 @@
+// App-wide reactive state, fed by `bootstrap` and kept current by backend events.
+import {
+  api,
+  on,
+  errText,
+  type AudioDevice,
+  type ClipInfo,
+  type EncoderOption,
+  type HotkeyStatus,
+  type MonitorInfo,
+  type RecStatus,
+  type Route,
+  type Settings,
+} from "./api";
+import { applyAccent, applyTheme } from "./theme";
+
+class AppState {
+  ready = $state(false);
+  version = $state("");
+  isWin11 = $state(true);
+  settings = $state<Settings | null>(null);
+  status = $state<RecStatus | null>(null);
+  hotkey = $state<HotkeyStatus>({ accelerator: "F8", ok: true, error: null, binds: [] });
+  monitors = $state<MonitorInfo[]>([]);
+  mics = $state<AudioDevice[]>([]);
+  desktopDevice = $state<string | null>(null);
+  micDevice = $state<string | null>(null);
+  encoders = $state<EncoderOption[]>([]);
+  outputDir = $state("");
+  downloadsDir = $state("");
+  dark = $state(true);
+  visible = $state(true);
+
+  route = $state<Route>("home");
+  /** Clip open in the player, if any (overlays the current page). */
+  playing = $state<ClipInfo | null>(null);
+
+  clips = $state<ClipInfo[]>([]);
+  clipsLoaded = $state(false);
+  /** Saves in flight started from the UI. */
+  saving = $state(0);
+  /** Right-click menu, rename and delete dialogs for a clip (shared by every page). */
+  clipMenu = $state<{ x: number; y: number; clip: ClipInfo } | null>(null);
+  renaming = $state<ClipInfo | null>(null);
+  deleting = $state<ClipInfo | null>(null);
+  /** Short-lived banner text for errors that don't belong to a field. */
+  notice = $state<{ text: string; tone: "error" | "info" } | null>(null);
+
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async init() {
+    const b = await api.bootstrap();
+    this.version = b.version;
+    this.isWin11 = b.isWin11;
+    this.settings = b.settings;
+    this.status = b.status;
+    this.hotkey = b.hotkey;
+    this.monitors = b.monitors;
+    this.mics = b.mics;
+    this.encoders = b.encoders;
+    this.outputDir = b.outputDir;
+    this.downloadsDir = b.downloadsDir;
+    this.desktopDevice = b.desktopDevice;
+    this.micDevice = b.micDevice;
+    this.dark = b.dark;
+    applyTheme(b.dark);
+    applyAccent(b.settings.accent);
+
+    on("status", (s) => (this.status = s));
+    on("hotkey", (h) => (this.hotkey = h));
+    on("settings", (s) => {
+      this.settings = s;
+      applyAccent(s.accent);
+    });
+    on("theme", (t) => {
+      this.dark = t === "dark";
+      applyTheme(this.dark);
+    });
+    on("window-visibility", (v) => {
+      this.visible = v;
+      // The hidden window's WebView is suspended: catch up on anything missed.
+      if (v) this.resync();
+    });
+    on("navigate", (r) => {
+      this.playing = null;
+      this.route = r;
+    });
+    on("encoders-changed", async () => (this.encoders = await api.encoders()));
+    on("clips-changed", () => this.loadClips());
+    on("clip-saved", ({ clip }) => {
+      this.saving = Math.max(0, this.saving - 1);
+      this.upsertClip(clip);
+    });
+    on("save-error", (e) => {
+      this.saving = Math.max(0, this.saving - 1);
+      this.flash(e, "error");
+    });
+
+    this.ready = true;
+    this.loadClips();
+  }
+
+  /** Re-reads live state after the window was hidden (and its page suspended). */
+  async resync() {
+    try {
+      const [st, b] = await Promise.all([api.status(), api.bootstrap()]);
+      this.status = st;
+      this.settings = b.settings;
+      this.hotkey = b.hotkey;
+      applyAccent(b.settings.accent);
+      if (b.dark !== this.dark) {
+        this.dark = b.dark;
+        applyTheme(b.dark);
+      }
+    } catch {
+      /* the next event brings it up to date */
+    }
+    this.loadClips();
+  }
+
+  async loadClips() {
+    try {
+      this.clips = await api.listClips();
+    } catch (e) {
+      api.log("warn", `list clips: ${errText(e)}`);
+    } finally {
+      this.clipsLoaded = true;
+    }
+  }
+
+  upsertClip(clip: ClipInfo) {
+    const rest = this.clips.filter((c) => c.path !== clip.path);
+    this.clips = [clip, ...rest].sort((a, b) => b.modified - a.modified);
+  }
+
+  async refreshDevices() {
+    try {
+      const d = await api.devices();
+      this.mics = d.mics;
+      this.monitors = d.monitors;
+      this.desktopDevice = d.desktopDevice;
+      this.micDevice = d.micDevice;
+    } catch (e) {
+      api.log("warn", `devices: ${errText(e)}`);
+    }
+  }
+
+  /** Applies a settings change optimistically; the backend's reply is authoritative. */
+  async update(patch: Partial<Settings>): Promise<string | null> {
+    if (this.settings) this.settings = { ...this.settings, ...patch };
+    try {
+      this.settings = await api.updateSettings(patch);
+      if (patch.outputDir !== undefined) {
+        const b = await api.bootstrap();
+        this.outputDir = b.outputDir;
+      }
+      return null;
+    } catch (e) {
+      // Reload the real values (e.g. a hotkey that couldn't be registered is reverted).
+      const b = await api.bootstrap();
+      this.settings = b.settings;
+      this.hotkey = b.hotkey;
+      return errText(e);
+    }
+  }
+
+  #lastSaveStart = 0;
+
+  async saveNow() {
+    this.saving += 1;
+    this.#lastSaveStart = Date.now();
+    try {
+      await api.saveClip();
+    } catch (e) {
+      this.saving = Math.max(0, this.saving - 1);
+      this.flash(errText(e), "error");
+    }
+    // Safety: never leave the button spinning if an event is missed.
+    setTimeout(() => {
+      if (Date.now() - this.#lastSaveStart >= 15000) this.saving = 0;
+    }, 15000);
+  }
+
+  async togglePause() {
+    try {
+      await api.toggleRecording();
+    } catch (e) {
+      this.flash(errText(e), "error");
+    }
+  }
+
+  /** Called after a clip was renamed or deleted, so open views follow along. */
+  clipRenamed(from: string, to: ClipInfo) {
+    this.clips = this.clips.map((c) => (c.path === from ? to : c));
+    if (this.playing?.path === from) this.playing = to;
+  }
+
+  clipDeleted(path: string) {
+    this.clips = this.clips.filter((c) => c.path !== path);
+    if (this.playing?.path === path) this.playing = null;
+  }
+
+  go(route: Route) {
+    this.playing = null;
+    this.route = route;
+  }
+
+  flash(text: string, tone: "error" | "info" = "info") {
+    this.notice = { text, tone };
+    clearTimeout(this.#noticeTimer);
+    this.#noticeTimer = setTimeout(() => (this.notice = null), 5000);
+  }
+}
+
+export const app = new AppState();

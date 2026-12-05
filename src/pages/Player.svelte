@@ -1,0 +1,625 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { app } from "../lib/state.svelte";
+  import { api, fileUrl, errText, type ClipInfo, type Mp4Info } from "../lib/api";
+  import { preciseTime, size, when, resLabel } from "../lib/format";
+  import { fade } from "../lib/motion";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import Play from "@lucide/svelte/icons/play";
+  import Pause from "@lucide/svelte/icons/pause";
+  import Volume2 from "@lucide/svelte/icons/volume-2";
+  import VolumeX from "@lucide/svelte/icons/volume-x";
+  import Mic from "@lucide/svelte/icons/mic";
+  import MicOff from "@lucide/svelte/icons/mic-off";
+  import Scissors from "@lucide/svelte/icons/scissors";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import ExternalLink from "@lucide/svelte/icons/external-link";
+  import FolderSearch from "@lucide/svelte/icons/folder-search";
+  import PenLine from "@lucide/svelte/icons/pen-line";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Zap from "@lucide/svelte/icons/zap";
+  import Maximize from "@lucide/svelte/icons/maximize";
+
+  let { clip }: { clip: ClipInfo } = $props();
+
+  let video = $state<HTMLVideoElement>();
+  let track = $state<HTMLDivElement>();
+  let info = $state<Mp4Info | null>(null);
+  let src = $state<string | null>(null);
+  let sprite = $state<string | null>(null);
+  let loadErr = $state<string | null>(null);
+
+  let duration = $state(0);
+  let current = $state(0);
+  let paused = $state(true);
+  let muted = $state(false);
+
+  // Trim selection (seconds).
+  let start = $state(0);
+  let end = $state(0);
+  let muteDesktop = $state(false);
+  let muteMic = $state(false);
+  let saving = $state(false);
+
+  const MIN_SEL = 0.5;
+  const SNAP = 0.2; // seconds: start handle snaps to a keyframe this close (lossless cut)
+
+  const keyframes = $derived(info?.keyframes ?? []);
+  const hasTracks = $derived((info?.audioTracks ?? []).some((t) => /^(desktop|microphone)$/i.test(t)));
+  const trimmed = $derived(duration > 0 && (start > 0.01 || end < duration - 0.01 || muteDesktop || muteMic));
+  const lossless = $derived(
+    start <= 0.5 / (info?.fps || 60) || keyframes.some((k) => Math.abs(k - start) <= 0.5 / (info?.fps || 60)),
+  );
+  const pct = (t: number) => (duration ? (t / duration) * 100 : 0);
+
+  onMount(() => {
+    // Details first: it also grants the player access to the clip's folder.
+    api
+      .details(clip.path)
+      .then((d) => {
+        info = d;
+        src = fileUrl(clip.path);
+      })
+      .catch((e) => (loadErr = errText(e)));
+    api
+      .sprite(clip.path)
+      .then((p) => (sprite = fileUrl(p)))
+      .catch(() => {});
+  });
+
+  function loaded() {
+    if (!video) return;
+    duration = video.duration || info?.duration || clip.duration;
+    start = 0;
+    end = duration;
+    video.play().catch(() => {});
+  }
+
+  // Loop inside the selection while playing.
+  function timeupdate() {
+    if (!video) return;
+    current = video.currentTime;
+    if (!video.paused && trimmed && current >= end - 0.02) {
+      video.currentTime = start;
+    }
+  }
+
+  function toggle() {
+    if (!video) return;
+    if (video.paused) {
+      if (current >= end - 0.05 || current < start) video.currentTime = start;
+      video.play().catch(() => {});
+    } else video.pause();
+  }
+
+  function seek(t: number) {
+    if (!video) return;
+    video.currentTime = Math.max(0, Math.min(duration, t));
+    current = video.currentTime;
+  }
+
+  function timeAt(clientX: number) {
+    const r = track!.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * duration;
+  }
+
+  function snapStart(t: number, free: boolean) {
+    if (free) return t;
+    let best = t;
+    let dist = SNAP;
+    for (const k of keyframes) {
+      const d = Math.abs(k - t);
+      if (d < dist) {
+        dist = d;
+        best = k;
+      }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------ dragging
+  let dragging = $state<"start" | "end" | "head" | null>(null);
+  let wasPlaying = false;
+
+  function grab(e: PointerEvent, what: "start" | "end" | "head") {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragging = what;
+    wasPlaying = !!video && !video.paused;
+    video?.pause();
+    drag(e);
+  }
+
+  function drag(e: PointerEvent) {
+    if (!dragging) return;
+    const t = timeAt(e.clientX);
+    if (dragging === "start") {
+      start = Math.min(snapStart(t, e.altKey), end - MIN_SEL);
+      start = Math.max(0, start);
+      seek(start);
+    } else if (dragging === "end") {
+      end = Math.max(Math.min(duration, t), start + MIN_SEL);
+      seek(end);
+    } else {
+      seek(t);
+    }
+  }
+
+  function release() {
+    if (dragging === "end") seek(start);
+    dragging = null;
+    if (wasPlaying) video?.play().catch(() => {});
+  }
+
+  function setIn() {
+    start = Math.max(0, Math.min(snapStart(current, false), end - MIN_SEL));
+  }
+
+  function setOut() {
+    end = Math.min(duration, Math.max(current, start + MIN_SEL));
+  }
+
+  function reset() {
+    start = 0;
+    end = duration;
+    muteDesktop = false;
+    muteMic = false;
+  }
+
+  async function saveTrim() {
+    if (saving || !trimmed) return;
+    saving = true;
+    try {
+      const r = await api.trim(clip.path, start, end, muteDesktop, muteMic);
+      app.upsertClip(r.clip);
+      app.flash(`Saved “${r.clip.name}”${r.lossless ? " · lossless" : ""}`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      saving = false;
+    }
+  }
+
+  function close() {
+    video?.pause();
+    app.playing = null;
+  }
+
+  function key(e: KeyboardEvent) {
+    if (app.renaming || app.deleting || app.clipMenu) return;
+    const t = e.target as HTMLElement;
+    if (t.tagName === "INPUT") return;
+    const step = e.shiftKey ? 5 : 1;
+    switch (e.key) {
+      case " ":
+      case "k":
+        e.preventDefault();
+        toggle();
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        seek(current - (e.ctrlKey ? 1 / (info?.fps || 60) : step));
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        seek(current + (e.ctrlKey ? 1 / (info?.fps || 60) : step));
+        break;
+      case "i":
+        setIn();
+        break;
+      case "o":
+        setOut();
+        break;
+      case "m":
+        muted = !muted;
+        break;
+      case "f":
+        video?.requestFullscreen?.();
+        break;
+      case "Escape":
+        if (!document.fullscreenElement) close();
+        break;
+      case "s":
+        if (e.ctrlKey) {
+          e.preventDefault();
+          saveTrim();
+        }
+        break;
+    }
+  }
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="player" transition:fade={{ duration: 180 }}>
+  <header class="bar">
+    <button class="btn ghost sm" onclick={close}><ArrowLeft size={15} />Back</button>
+    <div class="title-block">
+      <span class="name" title={clip.name}>{clip.name.replace(/\.mp4$/i, "")}</span>
+      <span class="sub num">
+        {when(clip.modified)} · {size(clip.size)}{#if info}{` · ${resLabel(info.width, info.height, info.fps)}`}{/if}
+      </span>
+    </div>
+    <div class="acts">
+      <button class="icon-btn" title="Open in your video player" aria-label="Open" onclick={() => api.open(clip.path)}><ExternalLink size={16} /></button>
+      <button class="icon-btn" title="Show in folder" aria-label="Show in folder" onclick={() => api.reveal(clip.path)}><FolderSearch size={16} /></button>
+      <button class="icon-btn" title="Rename" aria-label="Rename" onclick={() => (app.renaming = clip)}><PenLine size={16} /></button>
+      <button class="icon-btn danger" title="Delete" aria-label="Delete" onclick={() => (app.deleting = clip)}><Trash2 size={16} /></button>
+    </div>
+  </header>
+
+  <div class="stage">
+    {#if loadErr}
+      <p class="muted">{loadErr}</p>
+    {:else if src}
+      <!-- svelte-ignore a11y_media_has_caption -->
+      <video
+        bind:this={video}
+        {src}
+        bind:paused
+        bind:muted
+        onloadedmetadata={loaded}
+        ontimeupdate={timeupdate}
+        onclick={toggle}
+        ondblclick={() => video?.requestFullscreen?.()}
+        preload="auto"
+      ></video>
+    {/if}
+  </div>
+
+  <div class="controls card">
+    <div class="row1">
+      <button class="play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>
+        {#if paused}<Play size={16} fill="currentColor" />{:else}<Pause size={16} fill="currentColor" />{/if}
+      </button>
+      <span class="time num">{preciseTime(current)} <span class="faint">/ {preciseTime(duration)}</span></span>
+
+      <!-- Timeline: filmstrip, selection, handles, playhead -->
+      <div
+        class="track"
+        bind:this={track}
+        role="slider"
+        tabindex="-1"
+        aria-label="Seek"
+        aria-valuemin={0}
+        aria-valuemax={duration}
+        aria-valuenow={current}
+        onpointerdown={(e) => grab(e, "head")}
+        onpointermove={drag}
+        onpointerup={release}
+        onpointercancel={release}
+      >
+        <div class="strip" style:background-image={sprite ? `url(${sprite})` : "none"}></div>
+        <div class="shade" style:left="0" style:width="{pct(start)}%"></div>
+        <div class="shade" style:left="{pct(end)}%" style:right="0"></div>
+        <div class="sel" style:left="{pct(start)}%" style:width="{pct(end - start)}%"></div>
+        {#each keyframes as k (k)}
+          <span class="kf" style:left="{pct(k)}%"></span>
+        {/each}
+        <button
+          class="handle h-start"
+          class:active={dragging === "start"}
+          style:left="{pct(start)}%"
+          aria-label="Trim start"
+          onpointerdown={(e) => grab(e, "start")}
+          onpointermove={drag}
+          onpointerup={release}
+        ><span></span></button>
+        <button
+          class="handle h-end"
+          class:active={dragging === "end"}
+          style:left="{pct(end)}%"
+          aria-label="Trim end"
+          onpointerdown={(e) => grab(e, "end")}
+          onpointermove={drag}
+          onpointerup={release}
+        ><span></span></button>
+        <div class="head" style:left="{pct(current)}%"></div>
+      </div>
+
+      <button class="icon-btn" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
+        {#if muted}<VolumeX size={16} />{:else}<Volume2 size={16} />{/if}
+      </button>
+      <button class="icon-btn" aria-label="Fullscreen" onclick={() => video?.requestFullscreen?.()}><Maximize size={15} /></button>
+    </div>
+
+    <div class="row2">
+      <div class="range num">
+        <button class="chip" title="Set start to playhead (I)" onclick={setIn}>In {preciseTime(start)}</button>
+        <button class="chip" title="Set end to playhead (O)" onclick={setOut}>Out {preciseTime(end)}</button>
+        <span class="caption">{preciseTime(end - start)} selected</span>
+      </div>
+
+      {#if hasTracks}
+        <div class="mutes" role="group" aria-label="Audio in the trimmed clip">
+          <button class="chip toggle" class:off={muteDesktop} aria-pressed={muteDesktop} onclick={() => (muteDesktop = !muteDesktop)}>
+            {#if muteDesktop}<VolumeX size={13} />{:else}<Volume2 size={13} />{/if}Desktop
+          </button>
+          <button class="chip toggle" class:off={muteMic} aria-pressed={muteMic} onclick={() => (muteMic = !muteMic)}>
+            {#if muteMic}<MicOff size={13} />{:else}<Mic size={13} />{/if}Mic
+          </button>
+        </div>
+      {/if}
+
+      <div class="save">
+        {#if trimmed}
+          <span class="mode caption" title={lossless ? "The cut starts on a keyframe, so nothing is re-encoded" : "The start isn't on a keyframe, so the video is re-encoded on your GPU. Drag the start onto a tick mark for a lossless cut"}>
+            {#if lossless}<Zap size={12} />Lossless{:else}Re-encode{/if}
+          </span>
+          <button class="btn ghost sm" onclick={reset}><RotateCcw size={13} />Reset</button>
+        {/if}
+        <button class="btn primary sm" disabled={!trimmed || saving} onclick={saveTrim} title="Saves a new file; the original is kept (Ctrl+S)">
+          {#if saving}<LoaderCircle size={14} class="spin" />Saving…{:else}<Scissors size={14} />Save trim{/if}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .player {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px 24px 24px;
+    background: var(--pane);
+    backdrop-filter: blur(40px) saturate(1.3);
+  }
+
+  :global([data-theme="dark"]) .player {
+    background: color-mix(in srgb, #101014 82%, transparent);
+  }
+
+  :global([data-theme="light"]) .player {
+    background: color-mix(in srgb, #f4f4f7 88%, transparent);
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .title-block {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .name {
+    font-weight: 600;
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sub {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+
+  .acts {
+    display: flex;
+    gap: 2px;
+  }
+
+  .icon-btn.danger:hover {
+    color: var(--danger);
+  }
+
+  .stage {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+  }
+
+  video {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: var(--radius);
+    background: #000;
+    box-shadow:
+      0 0 0 1px var(--border),
+      var(--shadow-lg);
+  }
+
+  .controls {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 12px 12px 12px;
+  }
+
+  .row1 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .play {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    border-radius: 50%;
+    color: var(--on-accent);
+    background: var(--accent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent);
+    transition: transform var(--t-fast) var(--ease);
+  }
+
+  .play:active {
+    transform: scale(0.94);
+  }
+
+  .time {
+    flex: none;
+    width: 112px;
+    font-size: 12px;
+  }
+
+  .track {
+    position: relative;
+    flex: 1;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    background: var(--thumb-bg);
+    touch-action: none;
+  }
+
+  .strip {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-size: 100% 100%;
+    opacity: 0.85;
+  }
+
+  .shade {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.6);
+  }
+
+  .shade:first-of-type {
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  }
+
+  .sel {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 2px var(--accent);
+    pointer-events: none;
+  }
+
+  .kf {
+    position: absolute;
+    bottom: 0;
+    width: 1px;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+  }
+
+  .handle {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 14px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    background: var(--accent);
+    cursor: ew-resize;
+    transition: filter var(--t-fast) var(--ease);
+  }
+
+  .h-start {
+    transform: translateX(-100%);
+    border-radius: 6px 0 0 6px;
+  }
+
+  .h-end {
+    border-radius: 0 6px 6px 0;
+  }
+
+  .handle span {
+    width: 2px;
+    height: 14px;
+    border-radius: 1px;
+    background: var(--on-accent);
+    opacity: 0.8;
+  }
+
+  .handle:hover,
+  .handle.active {
+    filter: brightness(1.12);
+  }
+
+  .head {
+    position: absolute;
+    top: -6px;
+    bottom: -6px;
+    width: 2px;
+    margin-left: -1px;
+    z-index: 3;
+    border-radius: 1px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
+
+  .row2 {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .range {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .range .chip {
+    transition: background var(--t-fast) var(--ease);
+  }
+
+  .range .chip:hover,
+  .toggle:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .mutes {
+    display: flex;
+    gap: 6px;
+  }
+
+  .toggle {
+    color: var(--text);
+  }
+
+  .toggle.off {
+    color: var(--text-3);
+    text-decoration: line-through;
+  }
+
+  .save {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .save :global(.spin) {
+    animation: spin 0.9s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+</style>

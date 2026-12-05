@@ -1,0 +1,235 @@
+// Typed bridge to the Rust backend. Every command and event the UI uses lives here.
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Quality = "performance" | "balanced" | "quality";
+export type RecState = "starting" | "recording" | "paused" | "error";
+export type Route = "home" | "library" | "settings";
+
+export type BindAction = "save" | "pause" | "mic" | "show" | "library";
+
+export interface Keybind {
+  action: BindAction;
+  accel: string;
+  /** Clip length for "save" (0 = the normal clip length). */
+  seconds: number;
+}
+
+export interface Settings {
+  version: number;
+  clipLength: number;
+  fps: number;
+  quality: Quality;
+  monitor: string;
+  encoder: string;
+  desktopAudio: boolean;
+  desktopVolume: number;
+  micAudio: boolean;
+  micVolume: number;
+  micDevice: string;
+  hotkey: string;
+  keybinds: Keybind[];
+  outputDir: string;
+  filenamePattern: string;
+  startWithWindows: boolean;
+  theme: "system" | "dark" | "light";
+  accent: string;
+  saveSound: boolean;
+  showToast: boolean;
+}
+
+export interface RecStatus {
+  state: RecState;
+  encoder: string | null;
+  encoderLabel: string | null;
+  zeroCopy: boolean;
+  detecting: boolean;
+  error: string | null;
+  monitor: string | null;
+  width: number;
+  height: number;
+  fps: number;
+  buffered: number;
+  clipLength: number;
+}
+
+export interface BindStatus {
+  accel: string;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface HotkeyStatus {
+  accelerator: string;
+  ok: boolean;
+  error: string | null;
+  binds: BindStatus[];
+}
+
+export interface MonitorInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  primary: boolean;
+  adapterIdx: number;
+  outputIdx: number;
+  adapterName: string;
+}
+
+export interface AudioDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface EncoderOption {
+  id: string;
+  label: string;
+  available: boolean;
+}
+
+export interface ClipInfo {
+  path: string;
+  name: string;
+  size: number;
+  modified: number;
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  audioTracks: string[];
+  thumb: string | null;
+}
+
+export interface Mp4Info {
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  keyframes?: number[];
+  audioTracks: string[];
+}
+
+export interface Bootstrap {
+  version: string;
+  isWin11: boolean;
+  settings: Settings;
+  status: RecStatus;
+  hotkey: HotkeyStatus;
+  monitors: MonitorInfo[];
+  mics: AudioDevice[];
+  encoders: EncoderOption[];
+  downloadsDir: string;
+  outputDir: string;
+  desktopDevice: string | null;
+  micDevice: string | null;
+  /** Loopback latency compensation applied to desktop audio. */
+  desktopLatencyMs: number;
+  dark: boolean;
+}
+
+export interface Devices {
+  mics: AudioDevice[];
+  monitors: MonitorInfo[];
+  desktopDevice: string | null;
+  micDevice: string | null;
+}
+
+export interface SavedClip {
+  clip: ClipInfo;
+  elapsedMs: number;
+}
+
+export interface TrimResult {
+  clip: ClipInfo;
+  lossless: boolean;
+}
+
+export interface ToastPayload {
+  id: number;
+  kind: "saved" | "info";
+  title: string;
+  subtitle: string;
+  path: string | null;
+  thumb: string | null;
+  dark: boolean;
+  accent: string;
+}
+
+export interface Levels {
+  desktop: number;
+  mic: number;
+}
+
+export const api = {
+  bootstrap: () => invoke<Bootstrap>("bootstrap"),
+  status: () => invoke<RecStatus>("get_status"),
+  encoders: () => invoke<EncoderOption[]>("get_encoders"),
+  devices: () => invoke<Devices>("list_devices"),
+  updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
+  saveClip: () => invoke<void>("save_clip"),
+  toggleRecording: () => invoke<boolean>("toggle_recording"),
+  redetect: () => invoke<void>("redetect_encoders"),
+  listClips: () => invoke<ClipInfo[]>("list_clips"),
+  thumb: (path: string) => invoke<string>("clip_thumb", { path }),
+  sprite: (path: string) => invoke<string>("clip_sprite", { path }),
+  details: (path: string) => invoke<Mp4Info>("clip_details", { path }),
+  open: (path: string) => invoke<void>("open_clip", { path }),
+  reveal: (path: string) => invoke<void>("reveal_clip", { path }),
+  openFolder: () => invoke<void>("open_folder"),
+  rename: (path: string, name: string) => invoke<ClipInfo>("rename_clip", { path, name }),
+  remove: (path: string) => invoke<void>("delete_clip", { path }),
+  trim: (path: string, start: number, end: number, muteDesktop: boolean, muteMic: boolean) =>
+    invoke<TrimResult>("trim_clip", { path, start, end, muteDesktop, muteMic }),
+  setMeters: (active: boolean) => invoke<void>("set_meters", { active }),
+  suspendHotkey: (suspended: boolean) => invoke<void>("suspend_hotkey", { suspended }),
+  toastDone: () => invoke<void>("toast_done"),
+  minimize: () => invoke<void>("window_minimize"),
+  hide: () => invoke<void>("window_hide"),
+  showMain: (route?: Route) => invoke<void>("show_main_window", { route: route ?? null }),
+  log: (level: "info" | "warn" | "error", message: string) =>
+    invoke<void>("log_from_ui", { level, message }).catch(() => {}),
+};
+
+export interface EventMap {
+  status: RecStatus;
+  settings: Settings;
+  hotkey: HotkeyStatus;
+  levels: Levels;
+  "clip-saved": SavedClip;
+  "save-error": string;
+  "clips-changed": null;
+  "encoders-changed": null;
+  navigate: Route;
+  theme: "dark" | "light";
+  "window-visibility": boolean;
+  toast: ToastPayload;
+  "toast-thumb": { id: number; thumb: string };
+}
+
+/** Subscribes to a backend event; returns an unsubscribe function. */
+export function on<K extends keyof EventMap>(event: K, handler: (payload: EventMap[K]) => void): () => void {
+  let un: UnlistenFn | null = null;
+  let dead = false;
+  listen<EventMap[K]>(event, (e) => handler(e.payload)).then((u) => {
+    if (dead) u();
+    else un = u;
+  });
+  return () => {
+    dead = true;
+    un?.();
+  };
+}
+
+/** A local file (clip or cached thumbnail) as a URL the webview can load. */
+export const fileUrl = (path: string) => convertFileSrc(path);
+
+/** Turns an invoke rejection into a readable message. */
+export function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
+  return "Something went wrong";
+}

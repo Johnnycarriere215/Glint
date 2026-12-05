@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+# FFmpeg sidecar is ~100 MB: fetch it with `npm run ffmpeg`
+src-tauri/binaries/ffmpeg-*.exe
+*.log
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

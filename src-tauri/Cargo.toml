@@ -1,0 +1,65 @@
+[package]
+name = "glint"
+version = "1.0.0"
+description = "Glint: a fast, glassy Windows clip recorder"
+authors = ["Glint contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.80"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+# Same version wry uses: suspend / memory-target calls on the hidden window.
+webview2-com = "0.39"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+window-vibrancy = "0.8"
+wasapi = "0.28"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+flexi_logger = { version = "0.32", default-features = false }
+parking_lot = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+trash = "5"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_System_Performance",
+  "Win32_System_Registry",
+  "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
+  "Win32_System_LibraryLoader",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Devices_Display",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_Media",
+]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
