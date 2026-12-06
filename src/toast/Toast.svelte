@@ -119,9 +119,7 @@
     padding: 0 14px 0 12px;
     border-radius: 36px;
     color: var(--text);
-    background:
-      linear-gradient(to bottom, var(--toast-hi), transparent 60%),
-      var(--toast-bg);
+    background: var(--toast-bg);
     box-shadow:
       inset 0 0 0 1px var(--toast-border),
       inset 0 1px 0 var(--toast-top),
@@ -142,14 +140,12 @@
 
   :global(:root[data-theme="dark"]) .toast {
     --toast-bg: rgba(32, 32, 38, 0.9);
-    --toast-hi: rgba(255, 255, 255, 0.06);
     --toast-border: rgba(255, 255, 255, 0.1);
     --toast-top: rgba(255, 255, 255, 0.08);
   }
 
   :global(:root[data-theme="light"]) .toast {
     --toast-bg: rgba(250, 250, 252, 0.94);
-    --toast-hi: rgba(255, 255, 255, 0.8);
     --toast-border: rgba(0, 0, 0, 0.08);
     --toast-top: rgba(255, 255, 255, 0.9);
   }
@@ -171,7 +167,7 @@
     height: 46px;
     border-radius: 23px 10px 10px 23px;
     overflow: hidden;
-    background: linear-gradient(135deg, #2a2f45, #3a2d5c);
+    background: #26262c;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
 

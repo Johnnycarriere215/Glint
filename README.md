@@ -12,7 +12,7 @@
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
-  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1f1f24">
+  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -34,7 +34,8 @@ account or upload anything. Your clips stay on your computer.
 - **Instant clips.** Press F8 and the clip is saved in about a second, without interrupting your game.
 - **Your voice and your game.** Records your game audio and your microphone, kept on separate tracks
   so you can adjust either one later.
-- **Your face, if you want it.** Add your webcam to a corner of your clips.
+- **Your face, if you want it.** Add your webcam to your clips, and drag it wherever you want it
+  on a full-screen preview of your display: any size, rounded, square or round.
 - **Light on your PC.** Uses your graphics card to record, so your frame rate stays where it was.
 - **Clips at your fingertips.** Browse, play, trim and rename your clips in a built-in library.
   Trimming never touches the original.
@@ -89,7 +90,8 @@ To exit completely, right-click the tray icon and choose **Quit**.
 ## Build it yourself
 
 Glint is built with [Tauri](https://tauri.app), Rust and Svelte, and records with [FFmpeg](https://ffmpeg.org).
-You'll need Node.js 20+, Rust and the Visual Studio C++ Build Tools.
+You'll need Node.js 20+, Rust and the Visual Studio C++ Build Tools. If you want to change something,
+[AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explain how it fits together.
 
 ```powershell
 npm install

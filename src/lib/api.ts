@@ -6,8 +6,7 @@ export type Quality = "performance" | "balanced" | "quality";
 export type RecState = "starting" | "recording" | "paused" | "error";
 export type Route = "home" | "library" | "settings";
 
-export type WebcamSize = "small" | "medium" | "large";
-export type WebcamPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type WebcamShape = "rounded" | "square" | "circle";
 
 export interface CameraStatus {
   /** The webcam is on and recording is running. */
@@ -42,8 +41,14 @@ export interface Settings {
   webcam: boolean;
   /** "default" (the first camera) or a device id. */
   webcamDevice: string;
-  webcamSize: WebcamSize;
-  webcamPosition: WebcamPosition;
+  /** Camera box: left/top edge as a share of the screen width/height. */
+  webcamX: number;
+  webcamY: number;
+  /** Camera box width as a share of the screen width. */
+  webcamW: number;
+  /** Camera box width / height. */
+  webcamAspect: number;
+  webcamShape: WebcamShape;
   webcamMirror: boolean;
   desktopAudio: boolean;
   desktopVolume: number;
@@ -194,8 +199,11 @@ export const api = {
   status: () => invoke<RecStatus>("get_status"),
   encoders: () => invoke<EncoderOption[]>("get_encoders"),
   devices: () => invoke<Devices>("list_devices"),
-  /** The webcam's latest frame (half size): `[w u32][h u32]` + BGRA, empty when there's none. */
-  webcamPreview: () => invoke<ArrayBuffer>("webcam_preview"),
+  /** The webcam's latest frame: `[w u32][h u32]` + RGBA, half size unless `full`; empty when there's none. */
+  webcamPreview: (full = false) => invoke<ArrayBuffer>("webcam_preview", { full }),
+  settings: () => invoke<Settings>("get_settings"),
+  openLayoutEditor: () => invoke<void>("open_layout_editor"),
+  closeLayoutEditor: () => invoke<void>("close_layout_editor"),
   updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
   saveClip: () => invoke<void>("save_clip"),
   toggleRecording: () => invoke<boolean>("toggle_recording"),

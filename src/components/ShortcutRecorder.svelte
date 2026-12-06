@@ -172,18 +172,7 @@
     padding: 0 6px 0 10px;
     border-radius: var(--radius-sm);
     background: var(--accent-softer);
-    box-shadow:
-      inset 0 0 0 1px var(--accent-line),
-      0 0 0 3px var(--accent-softer);
-    animation: pulse 1.6s var(--ease) infinite;
-  }
-
-  @keyframes pulse {
-    50% {
-      box-shadow:
-        inset 0 0 0 1px var(--accent),
-        0 0 0 4px var(--accent-soft);
-    }
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
 
   .keys {

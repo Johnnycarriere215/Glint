@@ -5,7 +5,7 @@
   import StatusDot from "../components/StatusDot.svelte";
   import Keycap from "../components/Keycap.svelte";
   import ClipCard from "../components/ClipCard.svelte";
-  import Zap from "@lucide/svelte/icons/zap";
+  import Cpu from "@lucide/svelte/icons/cpu";
   import Monitor from "@lucide/svelte/icons/monitor";
   import Volume2 from "@lucide/svelte/icons/volume-2";
   import VolumeX from "@lucide/svelte/icons/volume-x";
@@ -63,7 +63,6 @@
   </header>
 
   <section class="card hero" class:live={state === "recording"}>
-    <div class="glow" aria-hidden="true"></div>
     <div class="main">
       <div class="state">
         <StatusDot state={st?.state} size={10} />
@@ -91,7 +90,7 @@
       <div class="chips">
         {#if st?.encoderLabel}
           <span class="chip" title={st.zeroCopy ? "GPU zero-copy capture" : "Hardware encoder"}>
-            <Zap size={12} />{st.encoderLabel}
+            <Cpu size={12} />{st.encoderLabel}
           </span>
         {/if}
         {#if st?.width}
@@ -202,22 +201,6 @@
     align-items: center;
     padding: 24px 24px 24px 28px;
     overflow: hidden;
-  }
-
-  .glow {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background:
-      radial-gradient(120% 140% at 100% 0%, var(--accent-softer), transparent 55%),
-      radial-gradient(60% 90% at 0% 0%, color-mix(in srgb, var(--rec) 7%, transparent), transparent 60%);
-    opacity: 0;
-    transition: opacity 600ms var(--ease);
-    pointer-events: none;
-  }
-
-  .hero.live .glow {
-    opacity: 1;
   }
 
   .main,
@@ -339,7 +322,7 @@
   .bar span {
     display: block;
     height: 100%;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, transparent), var(--accent));
+    background: var(--accent);
     transform-origin: left;
     transition: transform 1s linear;
   }

@@ -159,6 +159,12 @@ pub fn filter_graph_cam(choice: EncoderChoice, p: &VideoParams, cam_input: usize
     s.push_str(&format!("[scr][cam]overlay=x={}:y={}:eof_action=pass:repeatlast=1:format=rgb", g.x, g.y));
     if choice.kind != EncoderKind::Nvenc {
         s.push_str(",format=nv12");
+    } else if choice.path == FramePath::Zerocopy {
+        // Back onto the GPU NVENC encodes from: it then reads the D3D11
+        // texture instead of keeping its own system-memory input copies
+        // (~55 MB less at 1080p, same CPU). Not on the download path, where
+        // the encoder sits on another GPU than this device.
+        s.push_str(",hwupload");
     }
     s.push_str("[v]");
     s

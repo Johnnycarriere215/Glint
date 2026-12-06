@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Glint main and toast windows",
-  "windows": ["main", "toast"],
+  "description": "Glint main, toast and layout editor windows",
+  "windows": ["main", "toast", "layout"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

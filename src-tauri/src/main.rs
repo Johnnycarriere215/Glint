@@ -3,6 +3,7 @@
 mod audio;
 mod clip;
 mod hotkey;
+mod layout;
 mod library;
 mod logging;
 mod recorder;
@@ -179,11 +180,29 @@ async fn list_devices(app: AppHandle) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "mics": mics, "monitors": monitors, "cameras": cameras, "desktopDevice": desk, "micDevice": mic }))
 }
 
-/// The webcam's latest frame for the preview in Settings: `[w][h]` (u32 LE)
-/// then BGRA pixels, or nothing while the camera has no picture.
+/// The webcam's latest frame for a preview: `[w][h]` (u32 LE) then BGRA
+/// pixels, or nothing while the camera has no picture. Half size unless `full`.
 #[tauri::command]
-fn webcam_preview(rec: State<'_, Arc<Recorder>>) -> tauri::ipc::Response {
-    tauri::ipc::Response::new(rec.webcam.preview())
+fn webcam_preview(rec: State<'_, Arc<Recorder>>, full: Option<bool>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(rec.webcam.preview(full.unwrap_or(false)))
+}
+
+/// Opens the full-screen layout editor over the recorded display. Async: a
+/// window can't be created from a synchronous command on Windows (deadlock).
+#[tauri::command]
+async fn open_layout_editor(app: AppHandle) -> Result<(), String> {
+    layout::open(&app)
+}
+
+/// Current settings, for windows that don't need the whole bootstrap.
+#[tauri::command]
+fn get_settings(store: State<'_, SettingsStore>) -> Settings {
+    store.get()
+}
+
+#[tauri::command]
+fn close_layout_editor(app: AppHandle) {
+    layout::close(&app);
 }
 
 /// Merges a partial settings object, persists it and applies it live.
@@ -229,7 +248,12 @@ fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings,
     });
 
     let paused = app.state::<Arc<Recorder>>().is_paused();
-    let cam = |s: &Settings| (s.webcam, s.webcam_device.clone(), s.webcam_size.clone(), s.webcam_position.clone(), s.webcam_mirror);
+    let cam = |s: &Settings| {
+        (s.webcam, s.webcam_device.clone(), s.webcam_mirror, [s.webcam_x, s.webcam_y, s.webcam_w, s.webcam_aspect].map(f64::to_bits))
+    };
+    if old.webcam_shape != new.webcam_shape {
+        app.state::<Arc<Recorder>>().webcam.set_shape(recorder::webcam::Shape::parse(&new.webcam_shape));
+    }
     if (old.clip_length, old.fps, old.quality, &old.monitor, &old.encoder, cam(&old))
         != (new.clip_length, new.fps, new.quality, &new.monitor, &new.encoder, cam(&new))
     {
@@ -569,6 +593,9 @@ fn main() {
             get_encoders,
             list_devices,
             webcam_preview,
+            open_layout_editor,
+            close_layout_editor,
+            get_settings,
             update_settings,
             save_clip,
             toggle_recording,

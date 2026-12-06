@@ -1,0 +1,155 @@
+# Working on Glint
+
+Notes for anyone, human or AI, changing this code. Read this first, then
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit.
+
+Glint is a Windows clip recorder. It keeps the last N seconds of the screen and audio in a small
+rolling buffer and writes an MP4 when the user presses F8. It sits in the tray and has to stay
+light: about 1% CPU while recording.
+
+## Stack
+
+Keep this stack. Don't add a framework, a UI kit or a CSS tool.
+
+| Part | What |
+|---|---|
+| Shell | Tauri 2 (`src-tauri/`) |
+| Backend | Rust 2021: `windows` crate (DXGI, WASAPI, Win32), `parking_lot`, `serde` |
+| Frontend | Svelte 5 (runes), TypeScript, Vite, plain CSS (`src/`) |
+| Capture/encode | FFmpeg 8 sidecar (`src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe`) with `ddagrab` and the GPU encoders |
+| Icons | `@lucide/svelte`, bundled |
+| Font | Inter Variable via `@fontsource-variable/inter`, bundled |
+
+## Layout
+
+```
+src-tauri/src/
+  main.rs            app setup, every #[tauri::command], update_settings side effects
+  settings.rs        Settings struct, defaults, sanitize/migrate (VERSION), JSON store
+  recorder/mod.rs    replay buffer: FFmpeg supervisor, segments, restart logic, status
+  recorder/encoder.rs encoder detection, FFmpeg filter graphs and encoder args
+  recorder/monitors.rs DXGI display/GPU enumeration
+  recorder/webcam.rs camera process, frame feed into the recording, shapes, previews
+  audio/             WASAPI loopback + mic into QPC-timestamped rings, latency calibration
+  clip.rs            save (stream copy + AAC from the rings) and trim
+  library.rs         clip list, metadata, thumbnails, rename, delete
+  hotkey.rs tray.rs toast.rs window.rs layout.rs   OS-facing bits and windows
+  util.rs            QPC clock, folders, Job Object, windowless FFmpeg spawning
+src/
+  main.ts App.svelte     main window (pages/: Home, Library, Player, Settings)
+  toast.ts toast/        save toast window
+  layout.ts layout/      full-screen camera layout editor window
+  lib/api.ts             the only place that calls invoke(): every command, type and event
+  lib/state.svelte.ts    app-wide reactive state for the main window
+  components/ui/         Section, Row, Toggle, Segmented, Select, Slider, Menu, Dialog, Meter
+  styles/app.css         design tokens (colours, radii, motion) and shared classes
+scripts/                 ffmpeg download, icon/sound generation, perf measurement
+```
+
+Each window is its own Vite entry (`index.html`, `toast.html`, `layout.html`, listed in
+`vite.config.ts`). A new window also needs its label in `src-tauri/capabilities/default.json`.
+
+## Build and run
+
+```powershell
+npm install
+npm run ffmpeg                  # once: downloads the FFmpeg sidecar into src-tauri/binaries
+npm run check                   # svelte-check, must be 0 errors and 0 warnings
+cd src-tauri; cargo test --release; cd ..
+npx tauri build --no-bundle     # release exe only: src-tauri/target/release/glint.exe
+npx tauri build                 # exe + NSIS installer in src-tauri/target/release/bundle/nsis
+```
+
+- Test release builds with `tauri build --no-bundle`, not `cargo build --release`. Without
+  Tauri's custom-protocol feature the exe loads the UI from the dev server URL and shows an
+  error page.
+- Close the test exe before rebuilding; a running exe locks `glint.exe`.
+- Keep `cargo test` green. Tests live next to the code (`#[cfg(test)] mod tests`).
+
+## Testing next to an installed Glint
+
+The person using this machine may have Glint installed and running. Don't stop or replace it
+for a test.
+
+- Run the build-dir exe with `GLINT_PROFILE=dev`. It gets its own settings
+  (`%APPDATA%\Glint-dev`), buffer, logs and WebView2 data (`%LOCALAPPDATA%\Glint-dev`), and no
+  single-instance lock or autostart.
+- Seed `%APPDATA%\Glint-dev\settings.json` before launch: an unused hotkey (e.g.
+  `Ctrl+Alt+Shift+F11`), `firstRunDone: true`, `showToast: false`, `saveSound: false`, and an
+  `outputDir` that isn't the real Downloads. Write it as UTF-8 **without** BOM, with forward
+  slashes in paths. Keys are camelCase.
+- `glint.exe --quit` doesn't reach a profile instance; stop it by its process id.
+- To drive the UI, set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`
+  and talk to the page over the Chrome DevTools Protocol (`http://127.0.0.1:9333/json`). Call
+  commands with `window.__TAURI_INTERNALS__.invoke(name, args)`.
+- The hidden main window's WebView is suspended, so a CDP call on it hangs. Run commands
+  through the toast page (`toast.html`) or show the main window first
+  (`invoke('show_main_window', {route: 'settings'})`). Screenshots of a hidden or locked
+  screen hang too.
+- While the display is asleep or locked, `ddagrab` gets "access denied" and Glint shows
+  "Reconnecting to the display…". Saves can't be tested then.
+- Logs: `%LOCALAPPDATA%\Glint[-profile]\logs\glint.log`. `GLINT_LOG=debug` raises the level.
+- `scripts/perf.ps1` samples CPU and memory of Glint and its FFmpeg children.
+- [ACCEPTANCE.md](ACCEPTANCE.md) is the release checklist. Run through it before a release
+  and update the evidence column.
+
+## Rules (never break these)
+
+- **No video re-encode on a normal save.** Saves stream-copy the buffered segments; only audio
+  is encoded. Trimming may re-encode only when the user asks for it.
+- **No growing buffer.** 2 s segments; anything older than clip length + 4 s is deleted.
+- **Never block the UI thread or the hotkey handler.** Saves, trims, device listing and FFmpeg
+  probes run on background threads or `spawn_blocking`. A command that creates a window must
+  be `async` (a sync command that builds a window deadlocks on Windows).
+- **No network.** No CDN, no telemetry, no update checks. The CSP in `tauri.conf.json` allows
+  only local sources; keep it that way.
+- **Never overwrite or delete a user's clip without asking.** New files get ` (2)`, ` (3)`…;
+  delete goes to the Recycle Bin after a confirm dialog.
+- **Write clips only to the chosen output folder.**
+- **Every FFmpeg runs inside the Job Object** (`util::spawn_in_job`) with `CREATE_NO_WINDOW`,
+  so none is ever orphaned and no console flashes.
+- **Don't skip the acceptance checklist** for a release.
+
+## Gotchas that cost time before
+
+- The segment writer needs `flush_packets=1`, or a quiet screen saves clips up to 1.2 s short.
+- Loopback audio on some drivers is ~110 ms late against the render clock; `audio/calibrate.rs`
+  measures it once per device with an inaudible noise probe. Measure A/V sync with a noise
+  probe, not the save tick (its ringing gives false correlation peaks).
+- Webcam: never open the camera inside the recording FFmpeg. Its overlay waits for camera
+  frames, so a slow camera slows the screen capture. The camera runs in its own process and
+  `Webcam::feed` writes frames into the recording's stdin at a fixed 30 fps (see
+  ARCHITECTURE.md). With the camera on, the screen is downloaded from the GPU (no zero-copy):
+  about +2.5% CPU. This FFmpeg build has no usable GPU overlay (CUDA/Vulkan mapping from D3D11
+  and `scale_d3d11` all failed).
+- Fullscreen games changing mode make `ddagrab` lose access (`887a0026`); the recorder
+  restarts itself. Don't treat that as fatal.
+- Install dir is `%LOCALAPPDATA%\Programs\Glint` (set by `src-tauri/installer-hooks.nsh`). On
+  at least one PC the shell shows blank icons for files under `%LOCALAPPDATA%\Glint`, which is
+  now only the data folder.
+- Settings changes: add the field with a default, validate it in `sanitized()`, bump `VERSION`
+  and migrate if the meaning of stored data changes, mirror it in `src/lib/api.ts`, and decide
+  in `update_settings` (main.rs) what has to restart. `run_key` in `recorder/mod.rs` decides
+  whether the recording FFmpeg restarts; anything that doesn't change the FFmpeg command line
+  should stay out of it.
+
+## Style
+
+- **UI:** quiet and flat. No gradients, glows, coloured halos, tinted icon tiles or
+  sparkle-style decoration; they read as generic AI design to the owner. Solid surfaces, thin
+  borders, one accent colour (user-selectable). The window itself uses Mica/Acrylic. Use the
+  tokens in `src/styles/app.css` and the components in `src/components/ui/` before adding new
+  ones. Respect `prefers-reduced-motion` (see `src/lib/motion.ts`).
+- **Copy:** plain, short, second person, sentence case. Say what happens ("Moving or resizing
+  restarts the buffer"), not marketing. No emoji.
+- **Rust:** small modules with a `//!` header that explains *why*, not just what. Log with
+  `log::info!/warn!`; user-facing errors are short sentences.
+- **Commits:** one subject line in the imperative or "Glint x.y.z: summary", body explaining
+  why. Author with the GitHub noreply address set in the repo config.
+
+## Releasing
+
+1. Bump the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml` and
+   `src-tauri/tauri.conf.json` (and the README badge).
+2. `npx tauri build`, then run [ACCEPTANCE.md](ACCEPTANCE.md).
+3. Tag `vX.Y.Z` and attach `Glint_X.Y.Z_x64-setup.exe` to a GitHub release.

@@ -24,13 +24,10 @@
     padding-left: 4px;
   }
 
+  /* A plain, quiet icon: no tinted tile. */
   .ic {
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    color: var(--accent);
-    background: var(--accent-soft);
+    color: var(--text-3);
   }
 </style>

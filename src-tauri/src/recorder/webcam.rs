@@ -14,6 +14,8 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{ChildStdin, Stdio};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -151,24 +153,39 @@ fn even(v: f64) -> u32 {
     ((v / 2.0).round() as u32).max(1) * 2
 }
 
-pub fn geometry(screen_w: u32, screen_h: u32, size: &str, position: &str) -> Geometry {
-    let frac = match size {
-        "small" => 0.16,
-        "large" => 0.30,
-        _ => 0.22,
-    };
-    let w = even(screen_w as f64 * frac);
-    let h = even(w as f64 * 9.0 / 16.0);
-    let m = even(screen_h as f64 * 0.025);
-    let right = screen_w.saturating_sub(w + m);
-    let bottom = screen_h.saturating_sub(h + m);
-    let (x, y) = match position {
-        "top-left" => (m, m),
-        "top-right" => (right, m),
-        "bottom-left" => (m, bottom),
-        _ => (right, bottom),
-    };
+/// The camera box from Settings (shares of the screen) in pixels: even sizes,
+/// kept inside the screen.
+pub fn geometry(screen_w: u32, screen_h: u32, s: &Settings) -> Geometry {
+    let (sw, sh) = (screen_w as f64, screen_h as f64);
+    let aspect = s.webcam_aspect.clamp(0.25, 4.0);
+    let mut w = sw * s.webcam_w.clamp(0.04, 1.0);
+    let mut h = w / aspect;
+    if h > sh {
+        h = sh;
+        w = h * aspect;
+    }
+    let w = even(w).min(screen_w & !1);
+    let h = even(h).min(screen_h & !1);
+    let x = ((sw * s.webcam_x).round().max(0.0) as u32).min(screen_w - w);
+    let y = ((sh * s.webcam_y).round().max(0.0) as u32).min(screen_h - h);
     Geometry { w, h, x, y }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Rounded,
+    Square,
+    Circle,
+}
+
+impl Shape {
+    pub fn parse(s: &str) -> Shape {
+        match s {
+            "square" => Shape::Square,
+            "circle" => Shape::Circle,
+            _ => Shape::Rounded,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -207,6 +224,7 @@ struct Frame {
 
 struct Ctl {
     want: Option<CamConfig>,
+    shape: Shape,
     pid: Option<u32>,
     gen: u64,
 }
@@ -216,6 +234,12 @@ pub struct Webcam {
     frame: Arc<Mutex<Frame>>,
     ctl: Mutex<Ctl>,
     status: Mutex<CamStatus>,
+    /// Bumped when the shape changes, so the reader rebuilds its mask without
+    /// restarting the camera.
+    shape_gen: AtomicU64,
+    /// `-list_options` results per device: asking takes ~0.5 s and a camera's
+    /// modes don't change while it's plugged in.
+    modes: Mutex<HashMap<String, Vec<Mode>>>,
 }
 
 impl Webcam {
@@ -223,8 +247,10 @@ impl Webcam {
         Arc::new(Webcam {
             app,
             frame: Arc::new(Mutex::new(Frame { w: 0, h: 0, data: Vec::new(), seq: 0 })),
-            ctl: Mutex::new(Ctl { want: None, pid: None, gen: 0 }),
+            ctl: Mutex::new(Ctl { want: None, shape: Shape::Rounded, pid: None, gen: 0 }),
             status: Mutex::new(CamStatus::default()),
+            shape_gen: AtomicU64::new(0),
+            modes: Mutex::new(HashMap::new()),
         })
     }
 
@@ -253,6 +279,19 @@ impl Webcam {
             s.live = false;
             s.error = Some(msg.to_string());
         });
+    }
+
+    /// Changes the cut-out shape; takes effect from the next camera frame.
+    pub fn set_shape(&self, shape: Shape) {
+        let mut c = self.ctl.lock();
+        if c.shape != shape {
+            c.shape = shape;
+            self.shape_gen.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn shape(&self) -> Shape {
+        self.ctl.lock().shape
     }
 
     /// Starts, restarts or stops the camera so it matches `cfg` (None = off).
@@ -352,7 +391,19 @@ impl Webcam {
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
-        let ms = modes(&cam.id);
+        let ms = {
+            let cached = self.modes.lock().get(&cam.id).cloned();
+            match cached {
+                Some(ms) => ms,
+                None => {
+                    let ms = modes(&cam.id);
+                    if !ms.is_empty() {
+                        self.modes.lock().insert(cam.id.clone(), ms.clone());
+                    }
+                    ms
+                }
+            }
+        };
         if let Some(m) = pick_mode(&ms, cfg.w) {
             args.extend(["-video_size".into(), format!("{}x{}", m.w, m.h), "-framerate".into(), format!("{}", m.fps)]);
             args.extend([format!("-{}", m.fmt.0), m.fmt.1.clone()]);
@@ -396,12 +447,18 @@ impl Webcam {
         });
 
         let size = (cfg.w * cfg.h * 4) as usize;
-        let mask = corner_mask(cfg.w, cfg.h);
+        let mut mask_gen = u64::MAX;
+        let mut mask = Vec::new();
         let mut out = child.stdout.take().unwrap();
         let mut buf = vec![0u8; size];
         let mut frames = 0u64;
         let opened = Instant::now();
         while out.read_exact(&mut buf).is_ok() {
+            let g = self.shape_gen.load(Ordering::Relaxed);
+            if g != mask_gen {
+                mask_gen = g;
+                mask = shape_mask(self.shape(), cfg.w, cfg.h);
+            }
             for &(i, a) in &mask {
                 buf[i * 4 + 3] = a;
             }
@@ -485,12 +542,22 @@ impl Webcam {
             .ok();
     }
 
-    /// The latest frame at half size, as `[w u32 LE][h u32 LE][BGRA…]`, for the
-    /// preview in Settings. Empty when the camera has no picture.
-    pub fn preview(&self) -> Vec<u8> {
+    /// The latest frame as `[w u32 LE][h u32 LE][RGBA…]`, at half size unless
+    /// `full`, for the previews: RGBA so the page can hand it to a canvas as is.
+    /// Empty when the camera has no picture.
+    pub fn preview(&self, full: bool) -> Vec<u8> {
         let f = self.frame.lock();
         if f.seq == 0 || f.data.len() != (f.w * f.h * 4) as usize {
             return Vec::new();
+        }
+        if full {
+            let mut out = Vec::with_capacity(8 + f.data.len());
+            out.extend_from_slice(&f.w.to_le_bytes());
+            out.extend_from_slice(&f.h.to_le_bytes());
+            for px in f.data.chunks_exact(4) {
+                out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+            return out;
         }
         let (w, h) = (f.w / 2, f.h / 2);
         let mut out = Vec::with_capacity(8 + (w * h * 4) as usize);
@@ -501,7 +568,7 @@ impl Webcam {
             let r0 = &f.data[(y * 2) * stride..];
             let r1 = &f.data[(y * 2 + 1) * stride..];
             for x in 0..w as usize {
-                for c in 0..4 {
+                for c in [2, 1, 0, 3] {
                     let i = x * 8 + c;
                     let s = r0[i] as u32 + r0[i + 4] as u32 + r1[i] as u32 + r1[i + 4] as u32;
                     out.push(((s + 2) / 4) as u8);
@@ -510,6 +577,36 @@ impl Webcam {
         }
         out
     }
+}
+
+/// Alpha for every pixel that isn't fully opaque in this shape.
+fn shape_mask(shape: Shape, w: u32, h: u32) -> Vec<(usize, u8)> {
+    match shape {
+        Shape::Square => Vec::new(),
+        Shape::Rounded => corner_mask(w, h),
+        Shape::Circle => ellipse_mask(w, h),
+    }
+}
+
+/// An ellipse filling the box (a circle when it's square), anti-aliased.
+fn ellipse_mask(w: u32, h: u32) -> Vec<(usize, u8)> {
+    let (rx, ry) = (w as f64 / 2.0, h as f64 / 2.0);
+    let mut v = Vec::new();
+    for y in 0..h {
+        let ny = (y as f64 + 0.5 - ry) / ry;
+        for x in 0..w {
+            let nx = (x as f64 + 0.5 - rx) / rx;
+            let f = nx * nx + ny * ny - 1.0;
+            // f over its gradient: the distance to the edge in pixels.
+            let grad = 2.0 * ((nx / rx).powi(2) + (ny / ry).powi(2)).sqrt();
+            let d = if grad > 0.0 { f / grad } else { -1.0 };
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            if a < 1.0 {
+                v.push(((y * w + x) as usize, (a * 255.0).round() as u8));
+            }
+        }
+    }
+    v
 }
 
 /// Alpha for the pixels near each corner, for slightly rounded corners.
@@ -572,12 +669,33 @@ mod tests {
     }
 
     #[test]
-    fn geometry_corners() {
-        let g = geometry(1920, 1080, "medium", "bottom-right");
+    fn geometry_fits_screen() {
+        let mut s = Settings::default();
+        let g = geometry(1920, 1080, &s);
         assert_eq!((g.w, g.h), (422, 238));
-        assert_eq!(g.x + g.w + 28, 1920);
-        assert_eq!(g.y + g.h + 28, 1080);
-        let g = geometry(1920, 1080, "small", "top-left");
-        assert_eq!((g.x, g.y), (28, 28));
+        assert!(g.x + g.w <= 1920 && g.y + g.h <= 1080);
+        s.webcam_x = 0.95;
+        s.webcam_y = 0.99;
+        s.webcam_w = 0.5;
+        s.webcam_aspect = 1.0;
+        let g = geometry(1920, 1080, &s);
+        assert_eq!((g.w, g.h), (960, 960));
+        assert_eq!((g.x, g.y), (960, 120));
+    }
+
+    #[test]
+    fn circle_mask_corners_clear_centre_solid() {
+        let m: HashMap<usize, u8> = ellipse_mask(100, 100).into_iter().collect();
+        assert_eq!(m.get(&0), Some(&0));
+        assert!(!m.contains_key(&(50 * 100 + 50)));
+        assert!(shape_mask(Shape::Square, 100, 100).is_empty());
+    }
+
+    #[test]
+    fn migrates_v1_presets() {
+        let s: Settings = serde_json::from_str(r#"{"webcamSize":"small","webcamPosition":"top-left"}"#).unwrap();
+        let s = s.sanitized();
+        assert!((s.webcam_w - 0.16).abs() < 1e-6);
+        assert!(s.webcam_x < 0.02 && s.webcam_y < 0.03);
     }
 }

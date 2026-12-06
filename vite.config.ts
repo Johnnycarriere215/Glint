@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 const root = import.meta.dirname;
 
-// Two entry points: the main window and the save toast window.
+// Three entry points: the main window, the save toast and the layout editor.
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
@@ -23,6 +23,7 @@ export default defineConfig({
       input: {
         main: resolve(root, "index.html"),
         toast: resolve(root, "toast.html"),
+        layout: resolve(root, "layout.html"),
       },
     },
   },

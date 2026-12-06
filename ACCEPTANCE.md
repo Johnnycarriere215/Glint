@@ -19,6 +19,16 @@ setup wasn't available here, not that it failed.
 | 11 | Performance targets met and reported | **Pass** | 0.8–1.0 % CPU, 108 MB (tray) / ~150 MB (window open), save 0.62 s (30 s) / 0.80–0.88 s (60 s), cold start 0.65 s, window open 34 ms. See README → Performance. |
 | 12 | No console windows ever flash | **Pass** | Every FFmpeg process (recorder, saves, trims, thumbnails, encoder tests) is spawned with `CREATE_NO_WINDOW` inside the Job Object; its console host runs with no window. |
 
+## 1.2.0 additions (2026-12-06, same machine)
+
+| Change | Result | Evidence |
+|---|---|---|
+| Webcam placed anywhere (x, y, width, aspect) and shaped (rounded, square, circle) | **Pass** | Editor save → clip has a 528 px circle at exactly (1250, 552) as shown; default box gives the rounded 422×238 overlay bottom-right. 1.1 corner/size settings migrate (small + top-left → x 0.014, y 0.025, w 0.16). |
+| Full-screen layout editor | **Pass** | Window covers the recorded display exactly (1920×1080 physical); drag, corner resize, circle aspect lock and Enter-to-save driven over CDP; main window returns after save. |
+| Shape change needs no restart | **Pass** | Mask rebuilt on the next camera frame; position/size changes restart only what they must. |
+| Clip length and validity with the camera on | **Pass** | 30.02 s, 60 fps, 3 audio tracks, decodes with zero errors. |
+| Cost with the camera on | **Measured** | Recording FFmpeg 2.6% CPU / 255 MB (was 311 MB before uploading frames back for NVENC), camera FFmpeg ~0.5–1% / 33 MB, Glint 0.15% in the tray. |
+
 ## NEVER-DO list
 
 | Rule | Status |

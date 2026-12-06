@@ -12,8 +12,11 @@ use crate::util;
 pub const MIN_CLIP: u32 = 5;
 pub const MAX_CLIP: u32 = 600;
 /// Settings schema version. v2: default clip length 60 s → 30 s.
-const VERSION: u32 = 2;
+/// v3: webcam corner/size presets → free placement (x, y, width, aspect).
+const VERSION: u32 = 3;
 pub const FPS_OPTIONS: [u32; 4] = [30, 60, 120, 144];
+/// Default camera box (x, y, width): medium, bottom-right on a 16:9 screen.
+pub const WEBCAM_DEFAULT: (f64, f64, f64) = (0.766, 0.755, 0.22);
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -53,11 +56,20 @@ pub struct Settings {
     pub webcam: bool,
     /// "default" (the first camera) or a DirectShow device id.
     pub webcam_device: String,
-    /// "small" | "medium" | "large"
-    pub webcam_size: String,
-    /// "top-left" | "top-right" | "bottom-left" | "bottom-right"
-    pub webcam_position: String,
+    /// Camera box: left/top edge as a share of the screen width/height,
+    /// width as a share of the screen width, and its aspect (width / height).
+    pub webcam_x: f64,
+    pub webcam_y: f64,
+    pub webcam_w: f64,
+    pub webcam_aspect: f64,
+    /// "rounded" | "square" | "circle"
+    pub webcam_shape: String,
     pub webcam_mirror: bool,
+    /// v1.1 presets, read once to migrate to the fields above.
+    #[serde(skip_serializing)]
+    pub webcam_size: Option<String>,
+    #[serde(skip_serializing)]
+    pub webcam_position: Option<String>,
     // Audio
     pub desktop_audio: bool,
     pub desktop_volume: f32,
@@ -101,9 +113,14 @@ impl Default for Settings {
             encoder: "auto".into(),
             webcam: false,
             webcam_device: "default".into(),
-            webcam_size: "medium".into(),
-            webcam_position: "bottom-right".into(),
+            webcam_x: WEBCAM_DEFAULT.0,
+            webcam_y: WEBCAM_DEFAULT.1,
+            webcam_w: WEBCAM_DEFAULT.2,
+            webcam_aspect: 16.0 / 9.0,
+            webcam_shape: "rounded".into(),
             webcam_mirror: false,
+            webcam_size: None,
+            webcam_position: None,
             desktop_audio: true,
             desktop_volume: 1.0,
             mic_audio: true,
@@ -151,11 +168,26 @@ impl Settings {
         if self.webcam_device.trim().is_empty() {
             self.webcam_device = d.webcam_device.clone();
         }
-        if !matches!(self.webcam_size.as_str(), "small" | "medium" | "large") {
-            self.webcam_size = d.webcam_size.clone();
+        if let (Some(size), Some(pos)) = (self.webcam_size.take(), self.webcam_position.take()) {
+            // v1.1: corner + size preset, laid out for a 16:9 screen.
+            let w = match size.as_str() {
+                "small" => 0.16,
+                "large" => 0.30,
+                _ => 0.22,
+            };
+            let (mx, my) = (0.025 * 9.0 / 16.0, 0.025);
+            self.webcam_w = w;
+            self.webcam_aspect = 16.0 / 9.0;
+            self.webcam_x = if pos.ends_with("left") { mx } else { 1.0 - w - mx };
+            self.webcam_y = if pos.starts_with("top") { my } else { 1.0 - w - my };
         }
-        if !matches!(self.webcam_position.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") {
-            self.webcam_position = d.webcam_position.clone();
+        let clamp64 = |v: f64, lo: f64, hi: f64, fb: f64| if v.is_finite() { v.clamp(lo, hi) } else { fb };
+        self.webcam_w = clamp64(self.webcam_w, 0.04, 1.0, WEBCAM_DEFAULT.2);
+        self.webcam_aspect = clamp64(self.webcam_aspect, 0.25, 4.0, 16.0 / 9.0);
+        self.webcam_x = clamp64(self.webcam_x, 0.0, 1.0, WEBCAM_DEFAULT.0);
+        self.webcam_y = clamp64(self.webcam_y, 0.0, 1.0, WEBCAM_DEFAULT.1);
+        if !matches!(self.webcam_shape.as_str(), "rounded" | "square" | "circle") {
+            self.webcam_shape = d.webcam_shape.clone();
         }
         self.desktop_volume = finite_clamp(self.desktop_volume, 0.0, 2.0, 1.0);
         self.mic_volume = finite_clamp(self.mic_volume, 0.0, 2.0, 1.0);

@@ -677,7 +677,11 @@ fn seg_index(name: &str) -> Option<u32> {
 
 fn run_key(s: &Settings) -> String {
     let cam = if s.webcam {
-        format!("cam:{}:{}:{}:{}", s.webcam_device, s.webcam_size, s.webcam_position, s.webcam_mirror)
+        // Shape is left out: it changes without a restart (Webcam::set_shape).
+        format!(
+            "cam:{}:{:.4}:{:.4}:{:.4}:{:.4}:{}",
+            s.webcam_device, s.webcam_x, s.webcam_y, s.webcam_w, s.webcam_aspect, s.webcam_mirror
+        )
     } else {
         "nocam".into()
     };
@@ -784,7 +788,8 @@ fn start(rec: &Arc<Recorder>, ctl: &mut Ctl, settings: &Settings) {
     let _ = std::fs::create_dir_all(&dir);
 
     // Webcam overlay: the camera runs on its own and its frames come in on stdin.
-    let cam_geom = (settings.webcam && !ctl.cam_broken).then(|| webcam::geometry(mon.width, mon.height, &settings.webcam_size, &settings.webcam_position));
+    let cam_geom = (settings.webcam && !ctl.cam_broken).then(|| webcam::geometry(mon.width, mon.height, settings));
+    rec.webcam.set_shape(webcam::Shape::parse(&settings.webcam_shape));
     rec.webcam.ensure(cam_geom.map(|g| webcam::CamConfig::from_settings(settings, g)));
     if settings.webcam && ctl.cam_broken {
         rec.webcam.report_unusable("Glint couldn't add the camera to the recording, so it's recording the screen without it.");

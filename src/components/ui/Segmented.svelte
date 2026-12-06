@@ -42,7 +42,8 @@
   .seg {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    /* 1fr (not minmax(0, 1fr)): equal columns as wide as the longest label. */
+    grid-template-columns: repeat(var(--n), 1fr);
     height: 32px;
     padding: 2px;
     border-radius: var(--radius-sm);

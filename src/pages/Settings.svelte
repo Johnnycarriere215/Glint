@@ -163,11 +163,12 @@
     if (cam?.live) return `Recording ${cam.name ?? "your camera"} · the camera stays on while Glint records`;
     return app.camerasLoaded && !app.cameras.length ? "No camera found. Plug one in and it's picked up automatically." : "Starting the camera…";
   });
-  const SIZES = [
-    { value: "small" as const, label: "Small" },
-    { value: "medium" as const, label: "Medium" },
-    { value: "large" as const, label: "Large" },
+  const SHAPES = [
+    { value: "rounded" as const, label: "Rounded" },
+    { value: "square" as const, label: "Square" },
+    { value: "circle" as const, label: "Circle" },
   ];
+  const arrange = () => api.openLayoutEditor().catch((e) => api.log("error", `layout editor: ${e}`));
 
   // ------------------------------------------------------------ hotkeys
   const ACTIONS: { value: BindAction; label: string; detail: string }[] = [
@@ -292,21 +293,28 @@
         {#if s.webcam}
           <div class="webcam" transition:slide={{ duration: ms(180), easing: cubicOut }}>
             <WebcamLayout
-              position={s.webcamPosition}
-              size={s.webcamSize}
+              x={s.webcamX}
+              y={s.webcamY}
+              w={s.webcamW}
+              aspect={s.webcamAspect}
+              shape={s.webcamShape}
               live={!!cam?.live}
               active={app.visible}
-              onmove={(p) => set({ webcamPosition: p })}
+              onopen={arrange}
             />
             <div class="webcam-controls">
               <Select label="Camera" options={cameraOptions} value={s.webcamDevice} onchange={(v) => set({ webcamDevice: v })} width={260} />
-              <Segmented label="Camera size" options={SIZES} value={s.webcamSize} onchange={(v) => set({ webcamSize: v })} />
-              <label class="mirror">
-                <Toggle label="Mirror camera" checked={s.webcamMirror} onchange={(v) => set({ webcamMirror: v })} />
-                <span class="caption">Mirror</span>
-              </label>
+              <div class="cam-row">
+                <Segmented label="Camera shape" options={SHAPES} value={s.webcamShape} onchange={(v) => set({ webcamShape: v })} />
+                <label class="mirror">
+                  <Toggle label="Mirror camera" checked={s.webcamMirror} onchange={(v) => set({ webcamMirror: v })} />
+                  <span class="caption">Mirror</span>
+                </label>
+              </div>
+              <button class="btn sm" onclick={arrange}>Arrange on screen</button>
               <p class="caption faint">
-                Click a corner of the picture to move the camera. Changes restart the buffer. Adds about 2–3% CPU while it's on.
+                Opens over your display so you can drag and size the camera where it'll be recorded. Moving or resizing
+                restarts the buffer. The camera adds about 2–3% CPU.
               </p>
             </div>
           </div>
@@ -678,6 +686,12 @@
     align-items: flex-start;
     gap: 10px;
     min-width: 0;
+  }
+
+  .cam-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
   }
 
   .mirror {
