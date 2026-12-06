@@ -175,6 +175,7 @@
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
     { value: "pause", label: "Pause / resume recording", detail: "Stops buffering until pressed again" },
     { value: "mic", label: "Mute / unmute microphone", detail: "Turns the mic track off or on" },
+    { value: "webcam", label: "Webcam on / off", detail: "Shows or hides your camera in new clips" },
     { value: "show", label: "Open Glint", detail: "Brings this window to the front" },
     { value: "library", label: "Open Library", detail: "Jumps straight to your clips" },
   ];
@@ -313,7 +314,7 @@
               </div>
               <button class="btn sm" onclick={arrange}>Arrange on screen</button>
               <p class="caption faint">
-                Opens over your display so you can drag and size the camera where it'll be recorded. Moving or resizing
+                Opens a live preview of your display to drag and size the camera where it'll be recorded. Moving or resizing
                 restarts the buffer. The camera adds about 2–3% CPU.
               </p>
             </div>

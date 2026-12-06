@@ -37,7 +37,7 @@ pub struct Keybind {
     pub seconds: u32,
 }
 
-pub const BIND_ACTIONS: [&str; 5] = ["save", "pause", "mic", "show", "library"];
+pub const BIND_ACTIONS: [&str; 6] = ["save", "pause", "mic", "webcam", "show", "library"];
 const MAX_BINDS: usize = 16;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

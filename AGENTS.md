@@ -33,12 +33,13 @@ src-tauri/src/
   audio/             WASAPI loopback + mic into QPC-timestamped rings, latency calibration
   clip.rs            save (stream copy + AAC from the rings) and trim
   library.rs         clip list, metadata, thumbnails, rename, delete
-  hotkey.rs tray.rs toast.rs window.rs layout.rs   OS-facing bits and windows
+  layout.rs          the OBS-style layout editor window and its live screen preview
+  hotkey.rs tray.rs toast.rs window.rs   OS-facing bits and windows
   util.rs            QPC clock, folders, Job Object, windowless FFmpeg spawning
 src/
   main.ts App.svelte     main window (pages/: Home, Library, Player, Settings)
   toast.ts toast/        save toast window
-  layout.ts layout/      full-screen camera layout editor window
+  layout.ts layout/      layout editor window (preview + Sources/Transform docks)
   lib/api.ts             the only place that calls invoke(): every command, type and event
   lib/state.svelte.ts    app-wide reactive state for the main window
   components/ui/         Section, Row, Toggle, Segmented, Select, Slider, Menu, Dialog, Meter

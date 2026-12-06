@@ -1,6 +1,6 @@
 [package]
 name = "glint"
-version = "1.2.0"
+version = "1.2.1"
 description = "Glint: a fast, glassy Windows clip recorder"
 authors = ["Glint contributors"]
 license = "MIT"
@@ -35,6 +35,8 @@ features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
   "Win32_System_JobObjects",
   "Win32_System_Threading",
   "Win32_System_Performance",

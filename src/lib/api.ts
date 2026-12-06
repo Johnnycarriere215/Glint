@@ -17,12 +17,19 @@ export interface CameraStatus {
   error: string | null;
 }
 
+/** The display shown in the layout editor (physical pixels). */
+export interface LayoutInfo {
+  width: number;
+  height: number;
+  name: string;
+}
+
 export interface CameraInfo {
   id: string;
   name: string;
 }
 
-export type BindAction = "save" | "pause" | "mic" | "show" | "library";
+export type BindAction = "save" | "pause" | "mic" | "webcam" | "show" | "library";
 
 export interface Keybind {
   action: BindAction;
@@ -204,6 +211,9 @@ export const api = {
   settings: () => invoke<Settings>("get_settings"),
   openLayoutEditor: () => invoke<void>("open_layout_editor"),
   closeLayoutEditor: () => invoke<void>("close_layout_editor"),
+  /** The layout editor's latest screen picture (JPEG bytes; empty until the first frame). */
+  screenPreview: () => invoke<ArrayBuffer>("screen_preview"),
+  layoutInfo: () => invoke<LayoutInfo | null>("layout_info"),
   updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
   saveClip: () => invoke<void>("save_clip"),
   toggleRecording: () => invoke<boolean>("toggle_recording"),
@@ -214,6 +224,8 @@ export const api = {
   details: (path: string) => invoke<Mp4Info>("clip_details", { path }),
   open: (path: string) => invoke<void>("open_clip", { path }),
   reveal: (path: string) => invoke<void>("reveal_clip", { path }),
+  /** Puts the clip file on the clipboard, for pasting into a chat or folder. */
+  copy: (path: string) => invoke<void>("copy_clip", { path }),
   openFolder: () => invoke<void>("open_folder"),
   rename: (path: string, name: string) => invoke<ClipInfo>("rename_clip", { path, name }),
   remove: (path: string) => invoke<void>("delete_clip", { path }),

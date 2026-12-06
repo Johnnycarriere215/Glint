@@ -63,6 +63,17 @@ pub fn toggle_mic(app: &AppHandle) {
     );
 }
 
+/// Turns the webcam overlay on or off (restarts the buffer, like the toggle in Settings).
+pub fn toggle_webcam(app: &AppHandle) {
+    let on = !app.state::<SettingsStore>().get().webcam;
+    let _ = update_settings(app.clone(), serde_json::json!({ "webcam": on }));
+    toast::show_message(
+        app,
+        if on { "Webcam on" } else { "Webcam off" },
+        if on { "New clips show your camera." } else { "New clips won't show your camera." },
+    );
+}
+
 fn allow_asset_dir(app: &AppHandle, dir: &Path) {
     let _ = app.asset_protocol_scope().allow_directory(dir, false);
 }
@@ -187,7 +198,7 @@ fn webcam_preview(rec: State<'_, Arc<Recorder>>, full: Option<bool>) -> tauri::i
     tauri::ipc::Response::new(rec.webcam.preview(full.unwrap_or(false)))
 }
 
-/// Opens the full-screen layout editor over the recorded display. Async: a
+/// Opens the layout editor (live preview of the recorded display). Async: a
 /// window can't be created from a synchronous command on Windows (deadlock).
 #[tauri::command]
 async fn open_layout_editor(app: AppHandle) -> Result<(), String> {
@@ -198,6 +209,18 @@ async fn open_layout_editor(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn get_settings(store: State<'_, SettingsStore>) -> Settings {
     store.get()
+}
+
+/// The editor's latest screen picture as JPEG bytes (empty until the first frame).
+#[tauri::command]
+fn screen_preview(pv: State<'_, layout::ScreenPreview>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(pv.frame())
+}
+
+/// The display the editor shows.
+#[tauri::command]
+fn layout_info(pv: State<'_, layout::ScreenPreview>) -> Option<layout::LayoutInfo> {
+    pv.info()
 }
 
 #[tauri::command]
@@ -357,6 +380,18 @@ fn reveal_clip(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn copy_clip(app: AppHandle, path: String) -> Result<(), String> {
+    let p = ensure_clip(&app, &path)?;
+    let owner = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .ok_or("Couldn't copy the clip")?;
+    util::copy_file_to_clipboard(owner, &p)?;
+    log::info!("copied {} to the clipboard", p.display());
+    Ok(())
+}
+
+#[tauri::command]
 fn open_folder(app: AppHandle) -> Result<(), String> {
     let dir = app.state::<SettingsStore>().get().output_dir();
     app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
@@ -513,6 +548,7 @@ fn main() {
         .manage(store)
         .manage(HotkeyState::default())
         .manage(Library::new())
+        .manage(layout::ScreenPreview::default())
         .manage(clip::Saver::new())
         .setup(move |app| {
             // `--quit` with no Glint running: nothing to quit, so don't start one.
@@ -595,6 +631,8 @@ fn main() {
             webcam_preview,
             open_layout_editor,
             close_layout_editor,
+            screen_preview,
+            layout_info,
             get_settings,
             update_settings,
             save_clip,
@@ -606,6 +644,7 @@ fn main() {
             clip_details,
             open_clip,
             reveal_clip,
+            copy_clip,
             open_folder,
             rename_clip,
             delete_clip,

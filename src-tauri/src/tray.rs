@@ -47,6 +47,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let save = MenuItem::with_id(app, "save", format!("Save clip\t{hotkey}"), true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause recording", true, None::<&str>)?;
     let library = MenuItem::with_id(app, "library", "Open Library", true, None::<&str>)?;
+    let arrange = MenuItem::with_id(app, "arrange", "Arrange webcam…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Glint", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -57,6 +58,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &pause,
             &PredefinedMenuItem::separator(app)?,
             &library,
+            &arrange,
             &settings,
             &PredefinedMenuItem::separator(app)?,
             &quit,
@@ -80,6 +82,15 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "settings" => {
                 window::show_main(app);
                 let _ = app.emit("navigate", "settings");
+            }
+            "arrange" => {
+                // Building a window from the menu handler would block the event loop.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::layout::open(&app) {
+                        log::warn!("layout editor: {e}");
+                    }
+                });
             }
             "quit" => app.exit(0),
             _ => {}

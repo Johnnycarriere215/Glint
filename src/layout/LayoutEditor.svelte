@@ -1,53 +1,81 @@
 <script lang="ts">
-  // Full-screen layout editor. This window covers the recorded display exactly
-  // and is see-through, so the camera box is placed over the live screen at the
-  // size it will be recorded. Positions are kept as shares of the screen, the
-  // same numbers Settings stores.
+  // The layout editor, laid out like OBS Studio: a live preview of what gets
+  // recorded on top, Sources and camera Transform docks below. The preview is
+  // the real screen (a small capture that runs only while this is open) with
+  // the real camera drawn where it will be recorded. Box positions are stored
+  // as shares of the screen, the same numbers Settings keeps.
   import { onMount } from "svelte";
-  import { api, on, type Settings, type WebcamShape } from "../lib/api";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { api, on, type LayoutInfo, type Settings, type WebcamShape } from "../lib/api";
   import { applyAccent } from "../lib/theme";
   import { pollCamera } from "../lib/camfeed";
   import Segmented from "../components/ui/Segmented.svelte";
   import Toggle from "../components/ui/Toggle.svelte";
+  import logo from "../assets/logo.svg";
   import Camera from "@lucide/svelte/icons/camera";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import Eye from "@lucide/svelte/icons/eye";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
+  import Lock from "@lucide/svelte/icons/lock";
+  import Maximize from "@lucide/svelte/icons/maximize";
+  import Minimize from "@lucide/svelte/icons/minimize";
+  import X from "@lucide/svelte/icons/x";
 
   type Box = { x: number; y: number; w: number; aspect: number };
+  type Source = "webcam" | "display";
   const DEFAULT: Box = { x: 0.766, y: 0.755, w: 0.22, aspect: 16 / 9 };
   const MIN_W = 0.04;
-  const SNAP = 8; // px
+  const SNAP = 8; // px in the preview
+
+  const win = getCurrentWindow();
 
   let saved = $state<Settings | null>(null);
+  let info = $state<LayoutInfo | null>(null);
   let box = $state<Box>({ ...DEFAULT });
   let shape = $state<WebcamShape>("rounded");
   let mirror = $state(false);
-  let W = $state(window.innerWidth);
-  let H = $state(window.innerHeight);
-  let guides = $state<{ v: number[]; h: number[] }>({ v: [], h: [] });
-  let drag = $state<null | "move" | string>(null);
+  let camOn = $state(true);
+  let selected = $state<Source | null>("webcam");
+  let fullscreen = $state(false);
   let saving = $state(false);
   let error = $state<string | null>(null);
 
-  let canvas = $state<HTMLCanvasElement>();
+  // Screen size (physical px) and the preview rectangle inside the stage (CSS px).
+  const SW = $derived(info?.width ?? 1920);
+  const SH = $derived(info?.height ?? 1080);
+  let stageW = $state(0);
+  let stageH = $state(0);
+  const view = $derived.by(() => {
+    const pad = fullscreen ? 0 : 16;
+    const aw = Math.max(0, stageW - pad * 2);
+    const ah = Math.max(0, stageH - pad * 2);
+    const k = Math.min(aw / SW, ah / SH) || 0;
+    const w = SW * k;
+    const h = SH * k;
+    return { l: (stageW - w) / 2, t: (stageH - h) / 2, w, h };
+  });
+  const W = $derived(view.w);
+  const H = $derived(view.h);
+
+  let guides = $state<{ v: number[]; h: number[] }>({ v: [], h: [] });
+  let drag = $state<null | string>(null);
+
+  let screen = $state<HTMLCanvasElement>();
+  let hasScreen = $state(false);
+  let camCanvas = $state<HTMLCanvasElement>();
   let hasFrame = $state(false);
   let camLive = $state(false);
 
-  // Box in CSS pixels.
-  const px = $derived({
-    l: box.x * W,
-    t: box.y * H,
-    w: box.w * W,
-    h: (box.w * W) / box.aspect,
-  });
-  // The margin used by the corner presets: 2.5% of the screen height.
+  // Box in preview pixels.
+  const px = $derived({ l: box.x * W, t: box.y * H, w: box.w * W, h: (box.w * W) / box.aspect });
   const margin = $derived(H * 0.025);
-  const dpr = window.devicePixelRatio || 1;
-  const readout = $derived(
-    `${Math.round(px.w * dpr)} × ${Math.round(px.h * dpr)} at ${Math.round(px.l * dpr)}, ${Math.round(px.t * dpr)}`,
-  );
-  // Keep the toolbar out of the way of the camera.
-  const toolbarLow = $derived(px.t < 120 && px.l < W / 2 + 330 && px.l + px.w > W / 2 - 330);
-  // The hint sits bottom-centre; if the camera is there, it moves next to the toolbar.
-  const hintHigh = $derived(px.t + px.h > H - 70 && px.l < W / 2 + 420 && px.l + px.w > W / 2 - 420);
+  // Box in screen pixels, for the Transform dock.
+  const real = $derived({
+    x: Math.round(box.x * SW),
+    y: Math.round(box.y * SH),
+    w: Math.round(box.w * SW),
+    h: Math.round((box.w * SW) / box.aspect),
+  });
 
   const ASPECTS = [
     { value: 16 / 9, label: "16:9" },
@@ -69,37 +97,73 @@
       box = { x: s.webcamX, y: s.webcamY, w: s.webcamW, aspect: s.webcamAspect };
       shape = s.webcamShape;
       mirror = s.webcamMirror;
+      camOn = s.webcam;
     });
+    const loadInfo = () =>
+      api.layoutInfo().then((i) => {
+        if (i) info = i;
+        else setTimeout(loadInfo, 100);
+      });
+    loadInfo();
     api.status().then((st) => (camLive = !!st.camera?.live)).catch(() => {});
     const offStatus = on("status", (st) => (camLive = !!st.camera?.live));
-    const resize = () => {
-      W = window.innerWidth;
-      H = window.innerHeight;
-    };
-    window.addEventListener("resize", resize);
+    let offResize: (() => void) | undefined;
+    win.onResized(async () => (fullscreen = await win.isFullscreen())).then((u) => (offResize = u));
     return () => {
       offStatus();
-      window.removeEventListener("resize", resize);
+      offResize?.();
+    };
+  });
+
+  // Screen preview: poll the latest JPEG and draw it.
+  $effect(() => {
+    if (!screen) return;
+    const cv = screen;
+    const ctx = cv.getContext("2d");
+    let stop = false;
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const buf = await api.screenPreview();
+        if (stop) return;
+        if (buf.byteLength > 0 && ctx) {
+          const bmp = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
+          if (cv.width !== bmp.width || cv.height !== bmp.height) {
+            cv.width = bmp.width;
+            cv.height = bmp.height;
+          }
+          ctx.drawImage(bmp, 0, 0);
+          bmp.close();
+          hasScreen = true;
+        }
+      } catch {
+        // No frame this time.
+      }
+      if (!stop) timer = window.setTimeout(tick, 40);
+    };
+    tick();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
     };
   });
 
   $effect(() => {
-    if (!camLive || !canvas) {
+    if (!camLive || !camCanvas) {
       hasFrame = false;
       return;
     }
-    return pollCamera(canvas, { full: true, interval: 66, onframe: (h) => (hasFrame = h) });
+    return pollCamera(camCanvas, { full: true, interval: 50, onframe: (h) => (hasFrame = h) });
   });
 
   // ------------------------------------------------------------ geometry
   function clampBox(b: Box): Box {
     let w = Math.min(Math.max(b.w, MIN_W), 1);
-    if ((w * W) / b.aspect > H) w = (H * b.aspect) / W;
-    const h = (w * W) / b.aspect / H;
+    if ((w * SW) / b.aspect > SH) w = (SH * b.aspect) / SW;
+    const h = (w * SW) / b.aspect / SH;
     return { x: Math.min(Math.max(b.x, 0), 1 - w), y: Math.min(Math.max(b.y, 0), 1 - h), w, aspect: b.aspect };
   }
 
-  /** Snaps a value (px) to the nearest target within SNAP; returns [value, target|null]. */
   function snap(v: number, targets: number[]): [number, number | null] {
     let best: number | null = null;
     for (const t of targets) if (Math.abs(v - t) <= SNAP && (best === null || Math.abs(v - t) < Math.abs(v - best))) best = t;
@@ -110,13 +174,15 @@
   const yTargets = () => [0, margin, H / 2, H - margin, H];
 
   function startDrag(e: PointerEvent, kind: string) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !camOn) return;
     e.preventDefault();
     e.stopPropagation();
+    selected = "webcam";
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     drag = kind;
     const start = { ...px };
+    const startAspect = box.aspect;
     const sx = e.clientX;
     const sy = e.clientY;
 
@@ -126,26 +192,24 @@
       const free = ev.shiftKey;
       const v: number[] = [];
       const h: number[] = [];
-      let { l, t, w, h: bh } = start;
 
       if (kind === "move") {
-        l += dx;
-        t += dy;
+        let l = start.l + dx;
+        let t = start.t + dy;
         if (!free) {
-          // Try each edge and the centre; keep whichever snaps.
-          for (const [off, list] of [[0, v], [w / 2, v], [w, v]] as const) {
+          for (const off of [0, start.w / 2, start.w]) {
             const [s, hit] = snap(l + off, xTargets());
             if (hit !== null) {
               l = s - off;
-              list.push(hit);
+              v.push(hit);
               break;
             }
           }
-          for (const [off, list] of [[0, h], [bh / 2, h], [bh, h]] as const) {
+          for (const off of [0, start.h / 2, start.h]) {
             const [s, hit] = snap(t + off, yTargets());
             if (hit !== null) {
               t = s - off;
-              list.push(hit);
+              h.push(hit);
               break;
             }
           }
@@ -179,13 +243,15 @@
         let R = east ? snapX(r0 + dx) : r0;
         let T = north && !(keep && horiz) ? snapY(start.t + dy) : start.t;
         let B = south && !(keep && horiz) ? snapY(b0 + dy) : b0;
-        let aspect = box.aspect;
+        let aspect = startAspect;
+        let w: number;
+        let bh: number;
         if (keep) {
           if (horiz) {
             w = Math.max(R - L, MIN_W * W);
             bh = w / aspect;
           } else {
-            bh = Math.max(B - T, 24);
+            bh = Math.max(B - T, 12);
             w = Math.max(bh * aspect, MIN_W * W);
             bh = w / aspect;
           }
@@ -197,7 +263,7 @@
           else T = start.t + start.h / 2 - bh / 2;
         } else {
           w = Math.max(R - L, MIN_W * W);
-          bh = Math.max(B - T, 24);
+          bh = Math.max(B - T, 12);
           if (west) L = R - w;
           if (north) T = B - bh;
           aspect = Math.min(Math.max(w / bh, 0.25), 4);
@@ -220,11 +286,10 @@
 
   // ------------------------------------------------------------ actions
   function setAspect(a: number) {
-    // Keep the centre where it is.
-    const cx = px.l + px.w / 2;
-    const cy = px.t + px.h / 2;
-    const h = px.w / a;
-    box = clampBox({ x: (cx - px.w / 2) / W, y: (cy - h / 2) / H, w: box.w, aspect: a });
+    const cx = box.x + box.w / 2;
+    const cy = box.y + (box.w * SW) / box.aspect / SH / 2;
+    const hFrac = (box.w * SW) / a / SH;
+    box = clampBox({ x: cx - box.w / 2, y: cy - hFrac / 2, w: box.w, aspect: a });
   }
 
   function setShape(s: WebcamShape) {
@@ -233,9 +298,20 @@
   }
 
   function corner(where: "tl" | "tr" | "bl" | "br") {
-    const l = where.endsWith("l") ? margin : W - margin - px.w;
-    const t = where.startsWith("t") ? margin : H - margin - px.h;
-    box = clampBox({ ...box, x: l / W, y: t / H });
+    const m = SH * 0.025;
+    const l = where.endsWith("l") ? m : SW - m - real.w;
+    const t = where.startsWith("t") ? m : SH - m - real.h;
+    box = clampBox({ ...box, x: l / SW, y: t / SH });
+  }
+
+  /** Transform dock: edits in screen pixels. Width keeps the aspect; height changes it. */
+  function setReal(key: "x" | "y" | "w" | "h", value: number) {
+    if (!Number.isFinite(value)) return;
+    if (key === "x") box = clampBox({ ...box, x: value / SW });
+    else if (key === "y") box = clampBox({ ...box, y: value / SH });
+    else if (key === "w") box = clampBox({ ...box, w: value / SW });
+    else if (shape === "circle") box = clampBox({ ...box, w: value / SW, aspect: 1 });
+    else box = clampBox({ ...box, aspect: Math.min(Math.max(real.w / Math.max(value, 1), 0.25), 4) });
   }
 
   function reset() {
@@ -243,11 +319,18 @@
     shape = "rounded";
   }
 
+  async function toggleFullscreen() {
+    const next = !(await win.isFullscreen());
+    await win.setFullscreen(next);
+    fullscreen = next;
+  }
+
   async function save() {
     if (saving) return;
     saving = true;
     try {
       await api.updateSettings({
+        webcam: camOn,
         webcamX: box.x,
         webcamY: box.y,
         webcamW: box.w,
@@ -265,128 +348,310 @@
   const cancel = () => api.closeLayoutEditor();
 
   function keydown(e: KeyboardEvent) {
-    if (e.key === "Escape") {
+    const typing = e.target instanceof HTMLInputElement;
+    if (e.key === "F11") {
       e.preventDefault();
-      cancel();
-    } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+      toggleFullscreen();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (fullscreen) toggleFullscreen();
+      else cancel();
+    } else if (e.key === "Enter" && !typing && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       save();
-    } else if (e.key.startsWith("Arrow")) {
+    } else if (e.key.startsWith("Arrow") && !typing && selected === "webcam" && camOn) {
       e.preventDefault();
-      const step = e.shiftKey ? 10 : 1;
+      const step = e.shiftKey ? 10 : 1; // screen pixels
       const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
       const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-      box = clampBox({ ...box, x: (px.l + dx) / W, y: (px.t + dy) / H });
+      box = clampBox({ ...box, x: (real.x + dx) / SW, y: (real.y + dy) / SH });
     }
   }
 
   const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+  const CORNERS = [
+    ["tl", "Top left"],
+    ["tr", "Top right"],
+    ["bl", "Bottom left"],
+    ["br", "Bottom right"],
+  ] as const;
 </script>
 
 <svelte:window onkeydown={keydown} />
 
-<div class="stage" class:dragging={drag !== null}>
-  {#each guides.v as g (g)}
-    <div class="guide v" style:left="{g}px"></div>
-  {/each}
-  {#each guides.h as g (g)}
-    <div class="guide h" style:top="{g}px"></div>
-  {/each}
-
-  {#if saved}
-    <div
-      class="cam {shape}"
-      class:active={drag !== null}
-      style:left="{px.l}px"
-      style:top="{px.t}px"
-      style:width="{px.w}px"
-      style:height="{px.h}px"
-      style:--r="{px.h / 18}px"
-      role="application"
-      aria-label="Camera box: drag to move"
-      onpointerdown={(e) => startDrag(e, "move")}
-    >
-      <div class="clip">
-        <canvas bind:this={canvas} class:on={hasFrame} class:flip={mirror !== saved.webcamMirror}></canvas>
-        {#if !hasFrame}
-          <div class="empty">
-            <Camera size={22} strokeWidth={1.6} />
-            <span>{camLive ? "Waiting for the camera" : "The camera shows here while Glint records"}</span>
-          </div>
-        {/if}
-      </div>
-      <div class="frame"></div>
-      {#each HANDLES as h (h)}
-        <span class="handle {h}" role="presentation" onpointerdown={(e) => startDrag(e, h)}></span>
-      {/each}
-      <span class="size">{readout}</span>
-    </div>
+<div class="editor" class:fs={fullscreen}>
+  {#if !fullscreen}
+    <header class="titlebar" data-tauri-drag-region>
+      <img src={logo} alt="" width="16" height="16" draggable="false" data-tauri-drag-region />
+      <span class="wtitle" data-tauri-drag-region>Arrange recording</span>
+      {#if info}<span class="sub" data-tauri-drag-region>{info.name} · {info.width}×{info.height}</span>{/if}
+      <div class="grow" data-tauri-drag-region></div>
+      <button class="wc" title="Fullscreen preview (F11)" aria-label="Fullscreen preview" onclick={toggleFullscreen}>
+        <Maximize size={15} strokeWidth={1.6} />
+      </button>
+      <button class="wc close" title="Cancel" aria-label="Cancel" onclick={cancel}>
+        <X size={16} strokeWidth={1.5} />
+      </button>
+    </header>
   {/if}
 
-  <div class="bar" class:low={toolbarLow}>
-    <div class="group">
-      <span class="label">Shape</span>
-      <Segmented label="Shape" options={SHAPES} value={shape} onchange={setShape} />
+  <div class="stage" role="presentation" bind:clientWidth={stageW} bind:clientHeight={stageH} onpointerdown={() => (selected = null)}>
+    <div
+      class="view"
+      class:sel-display={selected === "display"}
+      style:left="{view.l}px"
+      style:top="{view.t}px"
+      style:width="{view.w}px"
+      style:height="{view.h}px"
+    >
+      <canvas bind:this={screen} class="screen" class:on={hasScreen}></canvas>
+      {#if !hasScreen}<div class="wait">Starting the preview…</div>{/if}
+
+      {#each guides.v as g (g)}
+        <div class="guide v" style:left="{g}px"></div>
+      {/each}
+      {#each guides.h as g (g)}
+        <div class="guide h" style:top="{g}px"></div>
+      {/each}
+
+      {#if saved && camOn}
+        <div
+          class="cam {shape}"
+          class:selected={selected === "webcam"}
+          style:left="{px.l}px"
+          style:top="{px.t}px"
+          style:width="{px.w}px"
+          style:height="{px.h}px"
+          style:--r="{px.h / 18}px"
+          role="application"
+          aria-label="Webcam: drag to move"
+          onpointerdown={(e) => startDrag(e, "move")}
+        >
+          <div class="clip">
+            <canvas bind:this={camCanvas} class:on={hasFrame} class:flip={mirror !== saved.webcamMirror}></canvas>
+            {#if !hasFrame}
+              <div class="empty"><Camera size={Math.max(14, Math.min(28, px.h / 5))} strokeWidth={1.6} /></div>
+            {/if}
+          </div>
+          {#if selected === "webcam"}
+            {#each HANDLES as h (h)}
+              <span class="handle {h}" role="presentation" onpointerdown={(e) => startDrag(e, h)}></span>
+            {/each}
+          {/if}
+        </div>
+      {/if}
     </div>
-    <div class="group">
-      <span class="label">Aspect</span>
-      <Segmented label="Aspect" options={ASPECTS} value={aspectValue} onchange={setAspect} />
-    </div>
-    <div class="group">
-      <span class="label">Corner</span>
-      <div class="corners">
-        {#each [["tl", "Top left"], ["tr", "Top right"], ["bl", "Bottom left"], ["br", "Bottom right"]] as const as [id, label] (id)}
-          <button class="corner {id}" title={label} aria-label={label} onclick={() => corner(id)}><i></i></button>
-        {/each}
-      </div>
-    </div>
-    <label class="group mirror">
-      <Toggle label="Mirror camera" checked={mirror} onchange={(v) => (mirror = v)} />
-      <span class="label">Mirror</span>
-    </label>
-    <span class="sep"></span>
-    <button class="btn ghost" onclick={reset}>Reset</button>
-    <button class="btn ghost" onclick={cancel}>Cancel</button>
-    <button class="btn primary" onclick={save} disabled={saving}>Save</button>
+
+    {#if fullscreen}
+      <button class="exit-fs" onclick={toggleFullscreen}><Minimize size={14} />Exit fullscreen (Esc)</button>
+    {/if}
   </div>
 
-  <p class="hint" class:high={hintHigh && !toolbarLow} class:hidden={drag !== null || (hintHigh && toolbarLow)}>
-    {#if error}
-      {error}
-    {:else}
-      Drag to move. Pull a corner to resize, an edge to change the shape. Hold Shift to skip snapping. Arrow keys nudge.
-      Esc cancels, Enter saves.
-    {/if}
-  </p>
+  {#if !fullscreen}
+    <div class="docks">
+      <section class="dock sources">
+        <h3>Sources</h3>
+        <ul>
+          <li class:sel={selected === "webcam"}>
+            <button class="src" onclick={() => (selected = "webcam")}>
+              <Camera size={14} strokeWidth={1.7} /><span>Webcam</span>
+            </button>
+            <button
+              class="icon"
+              title={camOn ? "Hide the webcam" : "Show the webcam"}
+              aria-label={camOn ? "Hide the webcam" : "Show the webcam"}
+              aria-pressed={camOn}
+              onclick={() => (camOn = !camOn)}
+            >
+              {#if camOn}<Eye size={14} />{:else}<EyeOff size={14} />{/if}
+            </button>
+          </li>
+          <li class:sel={selected === "display"}>
+            <button class="src" onclick={() => (selected = "display")}>
+              <Monitor size={14} strokeWidth={1.7} /><span>Display</span>
+            </button>
+            <span class="icon static" title="The display is always recorded, full size"><Lock size={13} /></span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="dock transform">
+        <h3>{selected === "display" ? "Display" : "Webcam"}</h3>
+        {#if selected === "display"}
+          <p class="note">
+            The whole display is always recorded at {SW}×{SH}. Pick a different display in Settings → Sources.
+          </p>
+        {:else if !camOn}
+          <p class="note">The webcam is hidden. Click the eye in Sources to add it back.</p>
+        {:else}
+          <div class="grid">
+            <label>
+              <span>X</span>
+              <input type="number" value={real.x} onchange={(e) => setReal("x", +e.currentTarget.value)} />
+            </label>
+            <label>
+              <span>Y</span>
+              <input type="number" value={real.y} onchange={(e) => setReal("y", +e.currentTarget.value)} />
+            </label>
+            <label>
+              <span>Width</span>
+              <input type="number" value={real.w} onchange={(e) => setReal("w", +e.currentTarget.value)} />
+            </label>
+            <label>
+              <span>Height</span>
+              <input type="number" value={real.h} onchange={(e) => setReal("h", +e.currentTarget.value)} />
+            </label>
+          </div>
+          <div class="row">
+            <span class="label">Shape</span>
+            <Segmented label="Shape" options={SHAPES} value={shape} onchange={setShape} />
+          </div>
+          <div class="row">
+            <span class="label">Aspect</span>
+            <Segmented label="Aspect" options={ASPECTS} value={aspectValue} onchange={setAspect} />
+            <span class="label gap">Corner</span>
+            <div class="corners">
+              {#each CORNERS as [id, label] (id)}
+                <button class="corner {id}" title={label} aria-label={label} onclick={() => corner(id)}><i></i></button>
+              {/each}
+            </div>
+            <label class="mirror">
+              <Toggle label="Mirror camera" checked={mirror} onchange={(v) => (mirror = v)} />
+              <span class="label">Mirror</span>
+            </label>
+          </div>
+        {/if}
+      </section>
+
+      <section class="dock controls">
+        <h3>Controls</h3>
+        <button class="btn primary" onclick={save} disabled={saving}>Save</button>
+        <button class="btn" onclick={cancel}>Cancel</button>
+        <button class="btn" onclick={reset} disabled={!camOn}>Reset camera</button>
+        <p class="hint">
+          {#if error}{error}{:else}Drag to move, corners to resize, edges to reshape. Shift skips snapping. F11
+            fullscreen.{/if}
+        </p>
+      </section>
+    </div>
+  {/if}
 </div>
 
 <style>
   :global(body.layout-body) {
     margin: 0;
-    background: transparent;
     overflow: hidden;
     user-select: none;
     font-family: var(--font);
     color: var(--text);
+    background: transparent;
   }
 
-  /* A light dim over the screen and a hairline around the recorded area. */
-  .stage {
+  .editor {
     position: fixed;
     inset: 0;
-    background: rgba(8, 8, 10, 0.32);
-    box-shadow: inset 0 0 0 2px var(--accent);
-    cursor: default;
+    display: flex;
+    flex-direction: column;
+    background: #19191c;
+    --red: #e5322d;
   }
 
-  .stage.dragging {
-    cursor: grabbing;
+  .editor.fs {
+    background: #000;
+  }
+
+  .titlebar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 40px;
+    padding-left: 14px;
+    flex: none;
+    font-size: 13px;
+  }
+
+  .wtitle {
+    font-weight: 600;
+  }
+
+  .sub {
+    color: var(--text-3);
+    font-size: 12px;
+  }
+
+  .grow {
+    flex: 1;
+    align-self: stretch;
+  }
+
+  .wc {
+    width: 46px;
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
+    border-radius: 0;
+  }
+
+  .wc:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text);
+  }
+
+  .wc.close:hover {
+    background: #c42b1c;
+    color: #fff;
+  }
+
+  /* Preview */
+  .stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: #101012;
+    overflow: hidden;
+  }
+
+  .fs .stage {
+    background: #000;
+  }
+
+  .view {
+    position: absolute;
+    background: #000;
+  }
+
+  .view.sel-display {
+    outline: 2px solid var(--red);
+    outline-offset: -1px;
+  }
+
+  .screen {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+
+  .screen.on {
+    opacity: 1;
+  }
+
+  .wait {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    color: var(--text-3);
   }
 
   .guide {
     position: absolute;
-    background: var(--accent);
+    background: var(--red);
     pointer-events: none;
+    z-index: 2;
   }
 
   .guide.v {
@@ -403,40 +668,47 @@
 
   .cam {
     position: absolute;
-    cursor: grab;
+    cursor: move;
     touch-action: none;
-  }
-
-  .cam.active {
-    cursor: grabbing;
+    z-index: 1;
   }
 
   .clip {
     position: absolute;
     inset: 0;
     overflow: hidden;
-    background: #222228;
+    background: #2a2a30;
   }
 
-  /* Same radius as the recording: an 18th of the height. */
-  .cam.rounded .clip,
-  .cam.rounded .frame {
+  .cam.rounded .clip {
     border-radius: var(--r);
   }
 
-  .cam.circle .clip,
-  .cam.circle .frame {
+  .cam.circle .clip {
     border-radius: 50%;
   }
 
-  .frame {
+  /* OBS-style selection: a thin red box with square handles. */
+  .cam::after {
+    content: "";
     position: absolute;
-    inset: -1px;
-    border: 1px solid var(--accent);
+    inset: 0;
     pointer-events: none;
   }
 
-  canvas {
+  .cam:hover::after {
+    outline: 1px solid rgba(255, 255, 255, 0.5);
+  }
+
+  .cam.selected::after {
+    outline: 1px solid var(--red);
+  }
+
+  canvas.flip {
+    transform: scaleX(-1);
+  }
+
+  .clip canvas {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -444,38 +716,26 @@
     display: block;
   }
 
-  canvas.on {
+  .clip canvas.on {
     opacity: 1;
-  }
-
-  canvas.flip {
-    transform: scaleX(-1);
   }
 
   .empty {
     position: absolute;
     inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 12px;
-    text-align: center;
-    color: rgba(255, 255, 255, 0.6);
-    font-size: 12px;
-    line-height: 1.35;
+    display: grid;
+    place-items: center;
+    color: rgba(255, 255, 255, 0.55);
   }
 
   .handle {
     position: absolute;
-    width: 10px;
-    height: 10px;
-    margin: -5px 0 0 -5px;
-    background: #fff;
-    border: 1px solid var(--accent);
-    border-radius: 2px;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    background: var(--red);
     touch-action: none;
+    z-index: 2;
   }
 
   .handle.nw { left: 0; top: 0; cursor: nwse-resize; }
@@ -487,56 +747,166 @@
   .handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
   .handle.w { left: 0; top: 50%; cursor: ew-resize; }
 
-  .size {
+  .exit-fs {
     position: absolute;
-    left: 0;
-    top: calc(100% + 10px);
-    padding: 3px 7px;
-    border-radius: 4px;
-    background: rgba(16, 16, 19, 0.9);
-    color: rgba(255, 255, 255, 0.8);
-    font: 11px/1.3 var(--mono);
-    white-space: nowrap;
-    pointer-events: none;
-  }
-
-  /* Toolbar: a plain solid panel. */
-  .bar {
-    position: absolute;
-    left: 50%;
-    top: 24px;
-    transform: translateX(-50%);
+    top: 12px;
+    right: 12px;
     display: flex;
     align-items: center;
-    gap: 18px;
-    padding: 10px 12px 10px 16px;
-    border-radius: 10px;
-    background: #18181c;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    white-space: nowrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.75);
+    background: rgba(20, 20, 22, 0.8);
+    opacity: 0;
+    transition: opacity var(--t) var(--ease);
   }
 
-  .bar.low {
-    top: auto;
-    bottom: 56px;
+  .stage:hover .exit-fs {
+    opacity: 1;
   }
 
-  .group {
+  /* Docks */
+  .docks {
+    flex: none;
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr) 200px;
+    gap: 1px;
+    height: 196px;
+    background: #0f0f11;
+    border-top: 1px solid #0f0f11;
+  }
+
+  .dock {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px 12px 12px;
+    background: #1f1f23;
+    overflow: hidden;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    border-radius: 5px;
+  }
+
+  li:hover {
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  li.sel {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+
+  .src {
+    flex: 1;
     display: flex;
     align-items: center;
     gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 13px;
+    color: var(--text);
+    text-align: left;
+  }
+
+  .icon {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
+  }
+
+  .icon:hover:not(.static) {
+    color: var(--text);
+  }
+
+  .icon.static {
+    color: var(--text-4);
+  }
+
+  .note {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-2);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 96px));
+    gap: 10px;
+  }
+
+  .grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-3);
+  }
+
+  input[type="number"] {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: #141416;
+    color: var(--text);
+    font: 12px var(--mono);
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  input[type="number"]:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
   .label {
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.55);
+    color: var(--text-3);
+    min-width: 42px;
   }
 
-  .sep {
-    width: 1px;
-    align-self: stretch;
-    background: rgba(255, 255, 255, 0.1);
+  .label.gap {
+    margin-left: 8px;
+    min-width: 0;
+  }
+
+  .mirror {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 8px;
   }
 
   .corners {
@@ -575,26 +945,15 @@
     align-self: end;
   }
 
-  .btn {
-    height: 30px;
-    padding: 0 14px;
-    border-radius: 7px;
-    font-size: 13px;
-    font-weight: 500;
-  }
-
-  .btn.ghost {
-    color: rgba(255, 255, 255, 0.85);
-    background: rgba(255, 255, 255, 0.06);
-  }
-
-  .btn.ghost:hover {
-    background: rgba(255, 255, 255, 0.11);
+  .controls .btn {
+    width: 100%;
+    justify-content: center;
   }
 
   .btn.primary {
     color: var(--on-accent);
     background: var(--accent);
+    box-shadow: none;
   }
 
   .btn.primary:hover {
@@ -602,25 +961,9 @@
   }
 
   .hint {
-    position: absolute;
-    left: 50%;
-    bottom: 20px;
-    transform: translateX(-50%);
-    margin: 0;
-    padding: 5px 10px;
-    border-radius: 6px;
-    background: rgba(16, 16, 19, 0.85);
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.7);
-    white-space: nowrap;
-  }
-
-  .hint.high {
-    bottom: auto;
-    top: 88px;
-  }
-
-  .hint.hidden {
-    opacity: 0;
+    margin: auto 0 0;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-3);
   }
 </style>

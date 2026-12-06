@@ -47,6 +47,17 @@
     return () => io.disconnect();
   });
 
+  // A thumbnail can fail to load if another program (an antivirus scan, say)
+  // has the file open for a moment: retry a few times with a fresh URL. The
+  // asset protocol ignores the query string.
+  let retries = 0;
+  function thumbError() {
+    if (!thumb || retries >= 3) return;
+    retries += 1;
+    const base = thumb.split("?")[0];
+    setTimeout(() => (thumb = `${base}?retry=${retries}`), 400 * retries);
+  }
+
   function enter() {
     if (!scrub || spriteRequested) return;
     spriteRequested = true;
@@ -92,7 +103,7 @@
     onpointerleave={leave}
   >
     {#if thumb}
-      <img src={thumb} alt="" draggable="false" class:ready={thumbReady} onload={() => (thumbReady = true)} />
+      <img src={thumb} alt="" draggable="false" class:ready={thumbReady} onload={() => (thumbReady = true)} onerror={thumbError} />
     {:else}
       <div class="placeholder"><Film size={20} strokeWidth={1.5} /></div>
     {/if}

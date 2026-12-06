@@ -84,12 +84,23 @@ the tray.
 
 ### Layout editor (`layout.rs`, `src/layout/`)
 
-"Arrange on screen" opens a borderless, see-through, always-on-top window, made fullscreen on the
-recorded display, and hides the main window. The camera box is drawn over the live screen at its
-real size: drag to move, corners resize, edges change the aspect, with snapping to edges, the
-2.5% margin and centre lines. Save writes `webcamX/Y/W/Aspect/Shape/Mirror` through
-`update_settings` and closes the window (`close_layout_editor`), which brings the main window
-back. Positions are shares of the screen, so they survive resolution changes.
+"Arrange on screen" opens an OBS-style editor window and hides the main window:
+
+- **Preview:** a live, scaled picture of the recorded display. A small FFmpeg
+  (`ddagrab` → 1280 px wide → MJPEG at 24 fps on stdout) runs only while the editor is open;
+  `layout::ScreenPreview` keeps the latest JPEG and the page polls it (`screen_preview`) and
+  draws it on a canvas. The real camera frame is drawn on top where it will be recorded.
+- The editor window is excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`), so it doesn't
+  show up in its own preview or in the recording.
+- **Docks:** Sources (Webcam with show/hide, Display locked), the camera's Transform (X, Y,
+  width, height in screen pixels; shape; aspect; corner presets; mirror) and Controls
+  (Save, Cancel, Reset).
+- **Editing:** the selected camera gets a red box with handles. Drag to move; corners resize,
+  edges change the aspect; snapping to edges, the 2.5% margin and centre lines (Shift to skip);
+  arrow keys nudge by 1 px (Shift: 10). F11 toggles a fullscreen preview.
+- Save writes `webcam`, `webcamX/Y/W/Aspect/Shape/Mirror` through `update_settings` and closes
+  the window (`close_layout_editor`), which stops the preview capture and brings the main
+  window back. Positions are shares of the screen, so they survive resolution changes.
 
 ## Audio (`audio/`)
 
@@ -120,7 +131,7 @@ otherwise they re-encode for a frame-exact start. They always write a new file.
 |---|---|---|
 | `main` | `index.html` → `src/main.ts` → `App.svelte` | Created once, hidden on close. While hidden, its WebView is suspended and set to low memory (`window::set_webview_active`). Mica on 11, Acrylic on 10. |
 | `toast` | `toast.html` → `src/toast.ts` | Created once; shown without taking focus (`WS_EX_NOACTIVATE`). |
-| `layout` | `layout.html` → `src/layout.ts` | Created on demand, destroyed on close. |
+| `layout` | `layout.html` → `src/layout.ts` | Created on demand, destroyed on close; excluded from capture. |
 
 - `src/lib/api.ts` is the whole bridge: every command with its types, and the `EventMap` of
   backend events (`status`, `settings`, `hotkey`, `levels`, `clip-saved`, `save-error`,

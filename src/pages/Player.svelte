@@ -15,6 +15,7 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
+  import Copy from "@lucide/svelte/icons/copy";
   import PenLine from "@lucide/svelte/icons/pen-line";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -244,6 +245,15 @@
     </div>
     <div class="acts">
       <button class="icon-btn" title="Open in your video player" aria-label="Open" onclick={() => api.open(clip.path)}><ExternalLink size={16} /></button>
+      <button
+        class="icon-btn"
+        title="Copy the clip, then paste it into a chat or folder"
+        aria-label="Copy"
+        onclick={() =>
+          api
+            .copy(clip.path)
+            .then(() => app.flash("Copied. Paste it into a chat or a folder."))
+            .catch((e) => app.flash(errText(e), "error"))}><Copy size={16} /></button>
       <button class="icon-btn" title="Show in folder" aria-label="Show in folder" onclick={() => api.reveal(clip.path)}><FolderSearch size={16} /></button>
       <button class="icon-btn" title="Rename" aria-label="Rename" onclick={() => (app.renaming = clip)}><PenLine size={16} /></button>
       <button class="icon-btn danger" title="Delete" aria-label="Delete" onclick={() => (app.deleting = clip)}><Trash2 size={16} /></button>

@@ -31,6 +31,7 @@ pub enum Action {
     Save(Option<u32>),
     Pause,
     Mic,
+    Webcam,
     Show,
     Library,
 }
@@ -48,6 +49,7 @@ fn action_of(b: &Keybind) -> Action {
     match b.action.as_str() {
         "pause" => Action::Pause,
         "mic" => Action::Mic,
+        "webcam" => Action::Webcam,
         "show" => Action::Show,
         "library" => Action::Library,
         _ => Action::Save((b.seconds > 0).then_some(b.seconds)),
@@ -133,6 +135,7 @@ pub fn dispatch(app: &AppHandle, shortcut: &Shortcut) {
         Action::Save(secs) => crate::clip::request_save_len(&app, secs),
         Action::Pause => crate::toggle_pause_with_notice(&app),
         Action::Mic => crate::toggle_mic(&app),
+        Action::Webcam => crate::toggle_webcam(&app),
         Action::Show => crate::window::show_main(&app),
         Action::Library => {
             crate::window::show_main(&app);

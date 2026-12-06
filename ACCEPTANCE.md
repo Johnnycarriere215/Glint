@@ -29,6 +29,17 @@ setup wasn't available here, not that it failed.
 | Clip length and validity with the camera on | **Pass** | 30.02 s, 60 fps, 3 audio tracks, decodes with zero errors. |
 | Cost with the camera on | **Measured** | Recording FFmpeg 2.6% CPU / 255 MB (was 311 MB before uploading frames back for NVENC), camera FFmpeg ~0.5–1% / 33 MB, Glint 0.15% in the tray. |
 
+## 1.2.1 additions (2026-12-06, same machine)
+
+| Change | Result | Evidence |
+|---|---|---|
+| OBS-style layout editor (live screen preview, Sources/Transform docks) | **Pass** | Live screen shown at 1280 px / 24 fps; the editor window is excluded from capture, so it isn't in its own preview or in clips. Drag snapped to (220, 44); Circle gave 422×422; Esc closed it and stopped the preview FFmpeg. Costs ~5% CPU / 300 MB only while open. |
+| Copy a clip (menu, player) | **Pass** | `copy_clip` puts the file on the clipboard as CF_HDROP; Windows reports one file drop with a backslash path. |
+| Webcam on/off shortcut | **Pass** | Bound Ctrl+Alt+Shift+F10, pressed it: `webcam` went true → false. |
+| Tray "Arrange webcam…" | **Not verified** | Calls the same `layout::open` as Settings, off the event loop; not clicked in the tray here. |
+| Thumbnail retry | **Pass** | With the clip file exclusively locked the thumbnail failed, then loaded on the third retry once unlocked. |
+| Installer | **Pass** | `Glint_1.2.1_x64-setup.exe /S` over 1.2.0 → 1.2.1 running, recording with the camera. |
+
 ## NEVER-DO list
 
 | Rule | Status |

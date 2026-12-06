@@ -405,3 +405,63 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase().replace('/', "\\")
         == b.to_string_lossy().to_lowercase().replace('/', "\\")
 }
+
+/// Puts a file on the clipboard the way Explorer's Copy does (CF_HDROP), so
+/// Ctrl+V pastes the clip itself into Discord, a chat or a folder.
+pub fn copy_file_to_clipboard(owner: windows::Win32::Foundation::HWND, path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GHND};
+    use windows::Win32::UI::Shell::DROPFILES;
+    const CF_HDROP: u32 = 15;
+
+    // DROPFILES header, then the wide path, then a double NUL.
+    // Backslashes only: some paste targets don't accept forward slashes.
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .map(|c| if c == u16::from(b'/') { u16::from(b'\\') } else { c })
+        .chain([0, 0])
+        .collect();
+    let head = std::mem::size_of::<DROPFILES>();
+    let bytes = head + wide.len() * 2;
+    unsafe {
+        let mem: HGLOBAL = GlobalAlloc(GHND, bytes).map_err(|e| e.to_string())?;
+        let p = GlobalLock(mem) as *mut u8;
+        if p.is_null() {
+            let _ = GlobalFree(Some(mem));
+            return Err("Couldn't copy the clip".into());
+        }
+        let df = p as *mut DROPFILES;
+        (*df).pFiles = head as u32;
+        (*df).fWide = true.into();
+        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, p.add(head), wide.len() * 2);
+        let _ = GlobalUnlock(mem);
+
+        // Another app may hold the clipboard for a moment.
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(Some(owner)).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            let _ = GlobalFree(Some(mem));
+            return Err("The clipboard is busy. Try again.".into());
+        }
+        let _ = EmptyClipboard();
+        let res = SetClipboardData(CF_HDROP, Some(HANDLE(mem.0)));
+        let _ = CloseClipboard();
+        match res {
+            // The clipboard owns the memory now.
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let _ = GlobalFree(Some(mem));
+                Err(format!("Couldn't copy the clip: {e}"))
+            }
+        }
+    }
+}

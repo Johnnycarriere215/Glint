@@ -8,14 +8,18 @@
   import Play from "@lucide/svelte/icons/play";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
+  import Copy from "@lucide/svelte/icons/copy";
   import PenLine from "@lucide/svelte/icons/pen-line";
   import Trash2 from "@lucide/svelte/icons/trash-2";
 
   const run = (f: () => Promise<unknown>) => f().catch((e) => app.flash(errText(e), "error"));
 
+  const copyClip = (c: ClipInfo) => run(() => api.copy(c.path).then(() => app.flash("Copied. Paste it into a chat or a folder.")));
+
   const items = (c: ClipInfo): MenuItem[] => [
     { label: "Play in Glint", icon: Play, run: () => (app.playing = c) },
     { label: "Open", icon: ExternalLink, run: () => run(() => api.open(c.path)) },
+    { label: "Copy", icon: Copy, run: () => copyClip(c) },
     { label: "Show in folder", icon: FolderSearch, run: () => run(() => api.reveal(c.path)) },
     { label: "Rename…", icon: PenLine, separator: true, run: () => startRename(c) },
     { label: "Delete…", icon: Trash2, danger: true, run: () => (app.deleting = c) },
