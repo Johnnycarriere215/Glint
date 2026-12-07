@@ -12,7 +12,7 @@
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
-  <img alt="Version 1.3.1" src="https://img.shields.io/badge/version-1.3.1-1f1f24">
+  <img alt="Version 1.4.0" src="https://img.shields.io/badge/version-1.4.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -44,11 +44,17 @@ for as long as you like and streams to Twitch or YouTube.
 - **Your face, if you want it.** Add your webcam to your clips, and drag it wherever you want it
   in a live preview of your display, OBS style: any size, rounded, square or round.
 - **Light on your PC.** Uses your graphics card to record, so your frame rate stays where it was.
-- **Clips at your fingertips.** Browse, play, trim and rename your clips in a built-in library.
-  Trimming never touches the original. Star your favourites so they're easy to find, and select
-  several clips at once to copy, star or delete them together.
+- **Clips at your fingertips.** Browse, play, trim and rename your clips in a built-in library,
+  grouped by day. Trimming never touches the original. Star your favourites so they're easy to
+  find, and select several clips at once to copy, star, join or delete them together.
+- **Join clips into one.** Pick a few clips and join them, oldest first, into a single video with
+  every audio track kept. The originals stay as they are.
+- **A player that keeps up.** Step through your clips with the arrow buttons or `[` `]`, play at
+  0.25× to 2×, and press `?` for every shortcut.
 - **Made for sharing.** Copy a clip and paste it straight into Discord, or let Glint make a copy
   under Discord's 10 MB limit in a few seconds. New clips can go on the clipboard by themselves.
+- **GIFs and stills.** Turn up to 15 seconds of a clip into a GIF, or save the frame on screen as a
+  full-size picture. Both land next to your clips and on your clipboard.
 - **Catch the whole moment.** A clip can keep recording for a few seconds after you press the key,
   for when the good part is still happening. A screenshot key saves a PNG next to your clips.
 - **Your keys, your way.** Change the clip key, or add more: save a shorter clip, start a recording,
@@ -95,7 +101,8 @@ around 1% of your CPU.
 Windows Media Player, VLC, Discord, phones. You can choose another folder in Settings.
 
 **Can I share clips?** Clips are regular video files, so drag them into Discord, a chat or any upload
-site you like.
+site you like. Or use **Copy** and paste. Too big for Discord? **Shrink for Discord** makes a copy
+under 10 MB. Want a GIF? Set In and Out in the player (15 seconds or less) and press **GIF**.
 
 **How do I stream?** In Settings → Streaming, pick Twitch, YouTube or a custom server and paste your
 stream key (it's stored encrypted on your PC). Then press **Go live** on Home, in the tray or with a

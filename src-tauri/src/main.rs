@@ -491,6 +491,40 @@ async fn shrink_clip(app: AppHandle, path: String) -> Result<ClipInfo, String> {
     Ok(r)
 }
 
+/// Joins clips end to end into a new clip (the originals are kept).
+#[tauri::command]
+async fn join_clips(app: AppHandle, paths: Vec<String>) -> Result<ClipInfo, String> {
+    let files = paths.iter().map(|p| ensure_clip(&app, p)).collect::<Result<Vec<_>, _>>()?;
+    let a2 = app.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || export::join(&a2, &files))
+        .await
+        .map_err(|e| e.to_string())??;
+    let _ = app.emit("clips-changed", ());
+    Ok(r)
+}
+
+/// A GIF of part of a clip, saved next to it and put on the clipboard.
+#[tauri::command]
+async fn make_gif(app: AppHandle, path: String, start: f64, end: f64) -> Result<String, String> {
+    let p = ensure_clip(&app, &path)?;
+    let a2 = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || export::gif(&a2, &p, start, end))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+/// The frame at `t` seconds as a PNG next to the clip, put on the clipboard.
+#[tauri::command]
+async fn save_frame(app: AppHandle, path: String, t: f64) -> Result<String, String> {
+    let p = ensure_clip(&app, &path)?;
+    let a2 = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || export::frame(&a2, &p, t))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(out.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn set_favorite(app: AppHandle, path: String, on: bool) -> Result<ClipInfo, String> {
     let p = ensure_clip(&app, &path)?;
@@ -681,6 +715,9 @@ fn main() {
             }
             let handle = app.handle().clone();
             let settings = app.state::<SettingsStore>().get();
+            // First: the window is already loading and asks for thumbnails right away.
+            allow_asset_dir(&handle, &settings.output_dir());
+            allow_asset_dir(&handle, &util::thumbs_dir());
 
             if let Some(main) = app.get_webview_window("main") {
                 window::apply_glass(&main, window::resolved_dark(&handle));
@@ -693,9 +730,6 @@ fn main() {
             let audio = AudioEngine::new(handle.clone());
             app.manage(audio.clone());
             tray::create(&handle)?;
-
-            allow_asset_dir(&handle, &settings.output_dir());
-            allow_asset_dir(&handle, &util::thumbs_dir());
 
             let _ = hotkey::set(&handle, &settings.hotkey, None, &settings.keybinds);
             sync_autostart(&handle, settings.start_with_windows);
@@ -777,6 +811,9 @@ fn main() {
             copy_clips,
             disk_space,
             shrink_clip,
+            join_clips,
+            make_gif,
+            save_frame,
             set_favorite,
             take_screenshot,
             open_folder,

@@ -25,6 +25,8 @@ const AUDIO_KBPS: u32 = 96;
 
 struct Plan {
     video_kbps: u32,
+    /// 0: keep the aspect ratio (scale by height only).
+    width: u32,
     height: u32,
     fps: u32,
 }
@@ -46,7 +48,7 @@ fn plan(limit: u64, secs: f64, src_h: u32, src_fps: f64, factor: f64) -> Result<
     }
     .min(src_h.max(2));
     let fps = if video < 1800.0 && src_fps > 31.0 { 30 } else { src_fps.round().clamp(1.0, 60.0) as u32 };
-    Ok(Plan { video_kbps: video as u32, height: height & !1, fps })
+    Ok(Plan { video_kbps: video as u32, width: 0, height: height & !1, fps })
 }
 
 fn encode_args(src: &Path, out: &Path, kind: EncoderKind, hw: bool, p: &Plan, audio_track: Option<usize>) -> Vec<String> {
@@ -59,6 +61,18 @@ fn encode_args(src: &Path, out: &Path, kind: EncoderKind, hw: bool, p: &Plan, au
         a.extend(["-map".into(), format!("0:a:{t}")]);
     }
     a.extend(["-vf".into(), format!("scale=-2:{}:flags=bicubic,format=nv12", p.height), "-r".into(), p.fps.to_string()]);
+    a.extend(codec_args(kind, p));
+    if audio_track.is_some() {
+        a.extend(["-c:a", "aac", "-b:a", &format!("{AUDIO_KBPS}k"), "-ac", "2"].iter().map(|s| s.to_string()));
+    }
+    a.extend(["-map_metadata", "0", "-movflags", "+faststart+use_metadata_tags", "-f", "mp4"].iter().map(|s| s.to_string()));
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
+/// Video encoder arguments for a bitrate-targeted encode with `kind`.
+fn codec_args(kind: EncoderKind, p: &Plan) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
     let b = format!("{}k", p.video_kbps);
     let max = format!("{}k", p.video_kbps * 3 / 2);
     let buf = format!("{}k", p.video_kbps * 2);
@@ -79,11 +93,6 @@ fn encode_args(src: &Path, out: &Path, kind: EncoderKind, hw: bool, p: &Plan, au
         EncoderKind::X264 => push(&["-preset", "medium", "-b:v", &b, "-maxrate", &max, "-bufsize", &buf]),
     }
     push(&["-g", &gop]);
-    if audio_track.is_some() {
-        push(&["-c:a", "aac", "-b:a", &format!("{AUDIO_KBPS}k"), "-ac", "2"]);
-    }
-    push(&["-map_metadata", "0", "-movflags", "+faststart+use_metadata_tags", "-f", "mp4"]);
-    a.push(out.to_string_lossy().into_owned());
     a
 }
 
@@ -144,20 +153,234 @@ pub fn shrink(app: &AppHandle, path: &Path, limit: u64) -> Result<ClipInfo, Stri
         }
         Err("Couldn't get the copy small enough. Trim the clip and try again.".into())
     })();
+    // The shrunken copy goes on the clipboard, ready to paste into a chat.
+    finish(app, &saver, &library, result, &part, &out, true)
+}
+
+/// Video bitrate (kbps) for a re-encoded join at this size: roughly what the
+/// clips were recorded at, so joining doesn't visibly lower the quality.
+fn join_kbps(height: u32, fps: f64) -> u32 {
+    let base = match height {
+        h if h >= 1440 => 24000,
+        h if h >= 1080 => 14000,
+        h if h >= 720 => 8000,
+        _ => 4000,
+    };
+    if fps > 31.0 { base } else { base * 2 / 3 }
+}
+
+/// FFmpeg arguments that join `inputs` end to end, re-encoding to the first
+/// clip's size and frame rate (others are letterboxed to fit). `tracks` audio
+/// tracks are kept, named `names`; every input must have at least that many.
+fn join_encode_args(inputs: &[PathBuf], out: &Path, kind: EncoderKind, hw: bool, p: &Plan, tracks: usize, names: &[String]) -> Vec<String> {
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"].iter().map(|s| s.to_string()).collect();
+    for i in inputs {
+        if hw {
+            a.extend(["-hwaccel".into(), "d3d11va".into()]);
+        }
+        a.extend(["-i".into(), i.to_string_lossy().into_owned()]);
+    }
+    let (w, h) = (p.width, p.height);
+    let mut f = String::new();
+    for i in 0..inputs.len() {
+        f.push_str(&format!(
+            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={},setsar=1,format=nv12[v{i}];",
+            p.fps
+        ));
+        for t in 0..tracks {
+            f.push_str(&format!("[{i}:a:{t}]aresample=48000,aformat=channel_layouts=stereo[a{i}_{t}];"));
+        }
+    }
+    for i in 0..inputs.len() {
+        f.push_str(&format!("[v{i}]"));
+        for t in 0..tracks {
+            f.push_str(&format!("[a{i}_{t}]"));
+        }
+    }
+    f.push_str(&format!("concat=n={}:v=1:a={tracks}[v]", inputs.len()));
+    for t in 0..tracks {
+        f.push_str(&format!("[a{t}]"));
+    }
+    a.extend(["-filter_complex".into(), f, "-map".into(), "[v]".into()]);
+    for t in 0..tracks {
+        a.extend(["-map".into(), format!("[a{t}]")]);
+    }
+    a.extend(codec_args(kind, p));
+    a.extend(["-metadata:s:v:0".into(), "handler_name=Glint Video".into()]);
+    if tracks > 0 {
+        a.extend(["-c:a", "aac", "-b:a", "160k"].iter().map(|s| s.to_string()));
+    }
+    for (t, n) in names.iter().take(tracks).enumerate() {
+        a.extend([format!("-metadata:s:a:{t}"), format!("title={n}"), format!("-metadata:s:a:{t}"), format!("handler_name={n}")]);
+    }
+    a.extend(["-map_metadata", "0", "-movflags", "+faststart+use_metadata_tags", "-f", "mp4"].iter().map(|s| s.to_string()));
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
+/// Joins clips end to end, in the order given, into `<first> (joined).mp4`.
+///
+/// Always re-encoded (on the GPU): Glint clips begin on a keyframe up to a
+/// second before the saved moment and hide that lead-in with an edit list,
+/// which a stream-copy join can't carry over, so the clips would overlap at
+/// each seam. Re-encoding also lets clips of different sizes be joined.
+/// Every audio track all the clips share is kept; the originals are untouched.
+pub fn join(app: &AppHandle, paths: &[PathBuf]) -> Result<ClipInfo, String> {
+    if paths.len() < 2 {
+        return Err("Pick at least two clips to join.".into());
+    }
+    let mut infos = Vec::new();
+    for p in paths {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        infos.push(library::parse_mp4(p).ok_or_else(|| format!("Couldn't read {name}"))?);
+    }
+    let first = &infos[0];
+    let tracks = infos.iter().map(|i| i.audio_tracks.len()).min().unwrap_or(0);
+    if tracks == 0 && infos.iter().any(|i| !i.audio_tracks.is_empty()) {
+        return Err("One of these clips has no sound, so they can't be joined.".into());
+    }
+    let library = app.state::<Library>();
+    let dir = paths[0].parent().ok_or("Invalid path")?;
+    let stem = paths[0].file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Glint clip".into());
+    let saver = app.state::<Saver>();
+    let out = saver.reserve(dir, &format!("{stem} (joined)"));
+    let part: PathBuf = dir.join(format!(".{}.part", out.file_name().unwrap().to_string_lossy()));
+    let kind = app.state::<Arc<Recorder>>().current_encoder().unwrap_or(EncoderKind::X264);
+    let p = Plan {
+        video_kbps: join_kbps(first.height, first.fps),
+        width: first.width & !1,
+        height: first.height & !1,
+        fps: first.fps.round().clamp(1.0, 240.0) as u32,
+    };
+    let result = (|| -> Result<(), String> {
+        let mut last_err = String::new();
+        for (k, hw) in [(kind, true), (kind, false), (EncoderKind::X264, false)] {
+            let args = join_encode_args(paths, &part, k, hw, &p, tracks, &first.audio_tracks);
+            match util::run_ffmpeg(&args, Duration::from_secs(1800)) {
+                Ok(o) if o.ok => return Ok(()),
+                Ok(o) => last_err = util::last_lines(&o.stderr, 1),
+                Err(e) => last_err = e.to_string(),
+            }
+            log::warn!("join with {k:?} (hw decode {hw}) failed: {last_err}");
+        }
+        Err(format!("Couldn't join the clips ({last_err})"))
+    })();
+    finish(app, &saver, &library, result, &part, &out, false)
+}
+
+/// Renames the finished `.part` into place, or cleans up after a failure.
+fn finish(
+    app: &AppHandle,
+    saver: &Saver,
+    library: &Library,
+    result: Result<(), String>,
+    part: &Path,
+    out: &Path,
+    copy: bool,
+) -> Result<ClipInfo, String> {
     if let Err(e) = result {
-        let _ = std::fs::remove_file(&part);
-        saver.release(&out);
+        let _ = std::fs::remove_file(part);
+        saver.release(out);
         return Err(e);
     }
-    let renamed = std::fs::rename(&part, &out).map_err(|e| e.to_string());
-    saver.release(&out);
+    let renamed = std::fs::rename(part, out).map_err(|e| e.to_string());
+    saver.release(out);
     renamed?;
-    library.remember(&out);
-    // The shrunken copy goes on the clipboard, ready to paste into a chat.
+    library.remember(out);
+    if copy {
+        if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+            let _ = util::copy_file_to_clipboard(h, out);
+        }
+    }
+    library.info(out).ok_or_else(|| "The new clip is unreadable".into())
+}
+
+/// Makes `<name>.gif` next to the clip from `start`..`end` seconds: 480 px
+/// wide (or less), 15 fps, a palette made for the clip so colours stay true.
+/// Saved next to the clip and put on the clipboard; it isn't a clip, so it
+/// doesn't show up in the Library.
+pub fn gif(app: &AppHandle, path: &Path, start: f64, end: f64) -> Result<PathBuf, String> {
+    let len = end - start;
+    if len <= 0.05 {
+        return Err("Pick a part of the clip first.".into());
+    }
+    if len > MAX_GIF_SECS {
+        return Err(format!("GIFs are limited to {MAX_GIF_SECS:.0} seconds. Set a shorter In and Out first."));
+    }
+    let dir = path.parent().ok_or("Invalid path")?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Glint clip".into());
+    let out = util::unique_path(dir, &stem, "gif", &|_| false);
+    let part = dir.join(format!(".{}.part", out.file_name().unwrap().to_string_lossy()));
+    let filter = "fps=15,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=192:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle";
+    let args: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-ss".into(),
+        format!("{start:.3}"),
+        "-t".into(),
+        format!("{len:.3}"),
+        "-i".into(),
+        path.to_string_lossy().into_owned(),
+        "-an".into(),
+        "-filter_complex".into(),
+        filter.into(),
+        "-loop".into(),
+        "0".into(),
+        "-f".into(),
+        "gif".into(),
+        part.to_string_lossy().into_owned(),
+    ];
+    let o = util::run_ffmpeg(&args, Duration::from_secs(300)).map_err(|e| e.to_string())?;
+    if !o.ok || !part.exists() {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("Couldn't make the GIF ({})", util::last_lines(&o.stderr, 1)));
+    }
+    std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
     if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
         let _ = util::copy_file_to_clipboard(h, &out);
     }
-    library.info(&out).ok_or_else(|| "The copy is unreadable".into())
+    Ok(out)
+}
+
+/// Longest GIF: they get big fast.
+pub const MAX_GIF_SECS: f64 = 15.0;
+
+/// One frame at `t` seconds as `<name> at 0m12s.png` next to the clip,
+/// put on the clipboard.
+pub fn frame(app: &AppHandle, path: &Path, t: f64) -> Result<PathBuf, String> {
+    let dir = path.parent().ok_or("Invalid path")?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Glint clip".into());
+    // A request at (or past) the very end would find no frame: stay inside the clip.
+    let dur = library::parse_mp4(path).map(|i| i.duration).unwrap_or(f64::MAX);
+    let secs = t.min(dur - 0.1).max(0.0);
+    let name = format!("{stem} at {}m{:02}s", (secs / 60.0) as u32, (secs % 60.0) as u32);
+    let out = util::unique_path(dir, &name, "png", &|_| false);
+    let args: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-ss".into(),
+        format!("{secs:.3}"),
+        "-i".into(),
+        path.to_string_lossy().into_owned(),
+        "-frames:v".into(),
+        "1".into(),
+        "-c:v".into(),
+        "png".into(),
+        out.to_string_lossy().into_owned(),
+    ];
+    let o = util::run_ffmpeg(&args, Duration::from_secs(30)).map_err(|e| e.to_string())?;
+    if !o.ok || !out.exists() {
+        let why = util::last_lines(&o.stderr, 1);
+        return Err(if why.trim().is_empty() { "Couldn't save the frame".into() } else { format!("Couldn't save the frame ({why})") });
+    }
+    if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+        let _ = util::copy_file_to_clipboard(h, &out);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

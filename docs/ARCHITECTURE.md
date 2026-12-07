@@ -186,6 +186,14 @@ otherwise they re-encode for a frame-exact start. They always write a new file.
 - **Keep going after the key** (`clipAfter`, 0/5/10/15 s): the save waits that long and ends the
   clip that much after the press, so the moment is in the middle rather than at the end.
 - **Favourites** are paths in `favorites.json`, carried over on rename and dropped on delete.
+- **Join** (`export::join`) re-encodes the clips, oldest first, to the first clip's size and frame
+  rate (others letterboxed) with the concat filter, keeping every audio track they share and its
+  name. It can't stream-copy: each Glint clip starts on a keyframe before the saved moment and
+  hides that lead-in with an edit list, which the concat demuxer drops, so clips would overlap at
+  every seam.
+- **GIF** (`export::gif`): In to Out, at most 15 s, 15 fps, at most 480 px wide, with a palette
+  made for the clip. **Save frame** (`export::frame`) writes the frame at the playhead as a PNG.
+  Both go next to the clip and on the clipboard, and aren't listed in the Library.
 
 ## Windows and frontend
 

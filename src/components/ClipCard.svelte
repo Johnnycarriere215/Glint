@@ -66,15 +66,21 @@
     return () => io.disconnect();
   });
 
-  // A thumbnail can fail to load if another program (an antivirus scan, say)
-  // has the file open for a moment: retry a few times with a fresh URL. The
-  // asset protocol ignores the query string.
+  // A thumbnail can fail to load: another program (an antivirus scan, say)
+  // has it open, the cached file was cleaned up, or the app was still starting.
+  // Ask for it again (that recreates a missing one), then retry with a fresh
+  // URL a few times. The asset protocol ignores the query string.
   let retries = 0;
   function thumbError() {
-    if (!thumb || retries >= 3) return;
+    if (!thumb || retries >= 6) return;
     retries += 1;
-    const base = thumb.split("?")[0];
-    setTimeout(() => (thumb = `${base}?retry=${retries}`), 400 * retries);
+    const n = retries;
+    setTimeout(() => {
+      api
+        .thumb(clip.path)
+        .then((p) => (thumb = `${fileUrl(p)}?retry=${n}`))
+        .catch(() => (thumb = `${thumb!.split("?")[0]}?retry=${n}`));
+    }, 400 * n);
   }
 
   function enter() {

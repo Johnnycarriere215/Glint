@@ -6,6 +6,8 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash-2";
+  import Combine from "@lucide/svelte/icons/combine";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import ClipCard from "../components/ClipCard.svelte";
   import { flip } from "svelte/animate";
   import { cubicOut } from "svelte/easing";
@@ -134,6 +136,25 @@
     }
   }
 
+  // Joined oldest first, so the new clip plays in the order things happened.
+  let joining = $state(false);
+  async function joinSelected() {
+    if (joining || picked.length < 2) return;
+    joining = true;
+    app.flash(`Joining ${plural(picked.length)}…`);
+    try {
+      const order = [...picked].sort((a, b) => a.modified - b.modified).map((c) => c.path);
+      const out = await api.join(order);
+      app.upsertClip(out);
+      selected = [];
+      app.flash(`Saved “${out.name.replace(/\.mp4$/i, "")}”. The originals are kept.`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      joining = false;
+    }
+  }
+
   async function deleteSelected() {
     if (working) return;
     working = true;
@@ -189,6 +210,11 @@
         <div class="selbar" in:fade={{ duration: 120 }}>
           <span class="count num">{selected.length} selected · {size(bytes(picked))}</span>
           <button class="btn sm" onclick={copySelected} title="Paste them into a chat or a folder"><Copy size={14} />Copy</button>
+          {#if selected.length > 1}
+            <button class="btn sm" onclick={joinSelected} disabled={joining} title="One clip from these, oldest first. The originals are kept.">
+              {#if joining}<LoaderCircle size={14} class="spin" />{:else}<Combine size={14} />{/if}Join
+            </button>
+          {/if}
           <button class="btn sm" onclick={starSelected}>
             <Star size={14} fill={allStarred ? "currentColor" : "none"} />{allStarred ? "Unstar" : "Favourite"}
           </button>
@@ -346,6 +372,16 @@
     align-items: center;
     gap: 8px;
     height: 34px;
+  }
+
+  .selbar :global(.spin) {
+    animation: spin 0.9s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   .count {

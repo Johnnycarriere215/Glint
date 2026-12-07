@@ -1,6 +1,6 @@
 [package]
 name = "glint"
-version = "1.3.1"
+version = "1.4.0"
 description = "Glint: a fast, glassy Windows clip recorder"
 authors = ["Glint contributors"]
 license = "MIT"

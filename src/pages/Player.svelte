@@ -26,6 +26,8 @@
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Keyboard from "@lucide/svelte/icons/keyboard";
+  import ImageDown from "@lucide/svelte/icons/image-down";
+  import Gauge from "@lucide/svelte/icons/gauge";
   import Dialog from "../components/ui/Dialog.svelte";
 
   let { clip }: { clip: ClipInfo } = $props();
@@ -210,6 +212,48 @@
     app.playing = c;
   }
 
+  // Playback speed: cycles through these; resets for each clip.
+  const SPEEDS = [1, 1.5, 2, 0.25, 0.5];
+  let speed = $state(1);
+  $effect(() => {
+    if (video) video.playbackRate = speed;
+  });
+  function nextSpeed() {
+    speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+  }
+
+  const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  let framing = $state(false);
+  async function saveFrame() {
+    if (framing) return;
+    framing = true;
+    try {
+      const out = await api.frame(clip.path, current);
+      app.flash(`Saved and copied ${fileName(out)}`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      framing = false;
+    }
+  }
+
+  const GIF_MAX = 15;
+  let gifing = $state(false);
+  const gifLen = $derived(end - start);
+  async function makeGif() {
+    if (gifing) return;
+    gifing = true;
+    app.flash("Making a GIF…");
+    try {
+      const out = await api.gif(clip.path, start, end);
+      app.flash(`Saved and copied ${fileName(out)}. Paste it into a chat.`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      gifing = false;
+    }
+  }
+
   let help = $state(false);
   const SHORTCUTS: [string, string][] = [
     ["Space or K", "Play / pause"],
@@ -218,6 +262,8 @@
     ["I / O", "Start / end of the trim"],
     ["Ctrl + S", "Save the trim"],
     ["M", "Mute"],
+    ["- / =", "Slower / faster"],
+    ["P", "Save this frame as a picture"],
     ["F", "Full screen"],
     ["[ ]  or  Page Up / Down", "Previous / next clip"],
     ["?", "This list"],
@@ -251,6 +297,16 @@
         break;
       case "m":
         muted = !muted;
+        break;
+      case "=":
+      case "+":
+        speed = SPEEDS.filter((s) => s > speed).sort((a, b) => a - b)[0] ?? speed;
+        break;
+      case "-":
+        speed = SPEEDS.filter((s) => s < speed).sort((a, b) => b - a)[0] ?? speed;
+        break;
+      case "p":
+        saveFrame();
         break;
       case "f":
         video?.requestFullscreen?.();
@@ -402,6 +458,12 @@
         <div class="head" style:left="{pct(current)}%"></div>
       </div>
 
+      <button class="speed num" class:on={speed !== 1} title="Playback speed (- / =)" aria-label="Playback speed" onclick={nextSpeed}>
+        <Gauge size={14} />{speed}×
+      </button>
+      <button class="icon-btn" title="Save this frame as a picture (P)" aria-label="Save frame" disabled={framing} onclick={saveFrame}>
+        <ImageDown size={16} />
+      </button>
       <button class="icon-btn" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>
         {#if muted}<VolumeX size={16} />{:else}<Volume2 size={16} />{/if}
       </button>
@@ -433,6 +495,16 @@
           </span>
           <button class="btn ghost sm" onclick={reset}><RotateCcw size={13} />Reset</button>
         {/if}
+        <button
+          class="btn sm"
+          disabled={gifing || gifLen <= 0.05 || gifLen > GIF_MAX}
+          onclick={makeGif}
+          title={gifLen > GIF_MAX
+            ? `Set In and Out to ${GIF_MAX} seconds or less to make a GIF`
+            : "A GIF of the selected part, saved next to the clip and copied"}
+        >
+          {#if gifing}<LoaderCircle size={14} class="spin" />{/if}GIF
+        </button>
         <button class="btn primary sm" disabled={!trimmed || saving} onclick={saveTrim} title="Saves a new file; the original is kept (Ctrl+S)">
           {#if saving}<LoaderCircle size={14} class="spin" />Saving…{:else}<Scissors size={14} />Save trim{/if}
         </button>
@@ -695,6 +767,32 @@
   .toggle.off {
     color: var(--text-3);
     text-decoration: line-through;
+  }
+
+  .speed {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 58px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+  .speed:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+
+  .speed.on {
+    color: var(--accent);
+  }
+
+  .save :global(.spin) {
+    margin-right: 4px;
   }
 
   .save {

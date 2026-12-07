@@ -280,6 +280,12 @@ export const api = {
   /** Puts the clip file on the clipboard, for pasting into a chat or folder. */
   copy: (path: string) => invoke<void>("copy_clip", { path }),
   copyMany: (paths: string[]) => invoke<void>("copy_clips", { paths }),
+  /** Joins clips end to end into a new clip, in the order given. */
+  join: (paths: string[]) => invoke<ClipInfo>("join_clips", { paths }),
+  /** A GIF of start..end seconds next to the clip (on the clipboard too); returns its path. */
+  gif: (path: string, start: number, end: number) => invoke<string>("make_gif", { path, start, end }),
+  /** The frame at `t` seconds as a PNG next to the clip (on the clipboard too); returns its path. */
+  frame: (path: string, t: number) => invoke<string>("save_frame", { path, t }),
   /** Free and total bytes on the clips folder's drive. */
   diskSpace: () => invoke<{ free: number; total: number } | null>("disk_space"),
   openFolder: () => invoke<void>("open_folder"),

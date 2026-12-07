@@ -69,11 +69,22 @@ setup wasn't available here, not that it failed.
 | Free space on Home | **Pass** | "336 MB of clips · 214 GB free"; under 10 GB (or 5%) free a warning card replaces it. The warning itself was not triggered here. |
 | Tray "Take screenshot" | **Not verified** | Calls the same `screenshot::request` as the key; not clicked in the tray here. |
 
+## 1.4.0 additions (2026-12-06, same machine)
+
+| Change | Result | Evidence |
+|---|---|---|
+| Join clips | **Pass** | Two 30 s 1080p60 clips → "… (joined).mp4", 60.0 s, 1920x1080, three audio tracks named Mixed / Desktop / Microphone, game name kept, decodes with zero errors, 18 s on NVENC. A 720p + 1080p pair → 107.4 s at 1280x720 (the first clip's size), zero errors. Originals untouched. |
+| Join is always re-encoded | **Decided** | A stream-copy join was tried first: Glint clips start on a keyframe up to ~1 s before the saved moment and hide that lead-in with an edit list, which concat can't carry, so 64 frames overlapped at the seam (non-monotonic timestamps). Re-encoding on the GPU fixes it. |
+| GIF from a clip | **Pass** | 4 s of a 1080p clip → 480x270, 15 fps, 60 frames, looping, 1.5 MB in 2 s, put on the clipboard. Over 15 s is refused with a message. |
+| Save frame as a picture | **Pass** | 1920x1080 PNG named "<clip> at 0m12s.png" next to the clip in 0.5 s, put on the clipboard. A time past the end is pulled back inside the clip. |
+| Playback speed | **Pass** | `=` twice → 2×, `video.playbackRate` 2; the button cycles 1 / 1.5 / 2 / 0.25 / 0.5×. |
+| Thumbnail retry / startup order | **Partial** | The asset folders are now allowed before anything else at startup, and a thumbnail that fails to load is regenerated and retried (up to 6 times); the test copy logs no asset errors. But the installed copy still logs "asset protocol not configured" for one cached thumbnail of an older clip (7 times per start, as in every version since 1.0.0). The file exists, isn't locked and loads fine in the test copy; the cause is not found yet. |
+
 ## NEVER-DO list
 
 | Rule | Status |
 |---|---|
-| No video re-encode on normal save | Kept: segments joined with `-c copy`; only audio is encoded. Re-encoding happens only when asked (trim, Shrink for Discord) into a new file, or for recordings past a minute when "Long recordings at 720p" is on. |
+| No video re-encode on normal save | Kept: segments joined with `-c copy`; only audio is encoded. Re-encoding happens only when asked (trim, Shrink for Discord, join, GIF) into a new file, or for recordings past a minute when "Long recordings at 720p" is on. |
 | No growing buffer file / unlimited segments | Kept: 2 s segments, older than clip length + 4 s deleted. |
 | Never block the UI or the hotkey handler | Kept: saves, trims and shortcut actions run on background threads. |
 | No Electron / OBS / web capture | Kept: Tauri + FFmpeg `ddagrab` + WASAPI. |

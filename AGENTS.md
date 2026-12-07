@@ -100,8 +100,8 @@ for a test.
 ## Rules (never break these)
 
 - **No video re-encode on a normal save.** Saves stream-copy the buffered segments; only audio
-  is encoded. Trimming and "Shrink for Discord" may re-encode only when the user asks for it,
-  and always into a new file.
+  is encoded. Trimming, "Shrink for Discord", joining and GIFs may re-encode only when the user
+  asks for it, and always into a new file.
 - **No growing buffer.** 2 s segments; anything older than clip length + 4 s is deleted.
 - **Never block the UI thread or the hotkey handler.** Saves, trims, device listing and FFmpeg
   probes run on background threads or `spawn_blocking`. A command that creates a window must
