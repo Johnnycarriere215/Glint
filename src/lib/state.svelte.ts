@@ -10,6 +10,8 @@ import {
   type HotkeyStatus,
   type MonitorInfo,
   type RecStatus,
+  type RecordingStatus,
+  type StreamStatus,
   type Route,
   type Settings,
 } from "./api";
@@ -21,6 +23,8 @@ class AppState {
   isWin11 = $state(true);
   settings = $state<Settings | null>(null);
   status = $state<RecStatus | null>(null);
+  recording = $state<RecordingStatus>({ active: false, elapsed: 0, downscaled: false, finishing: false });
+  stream = $state<StreamStatus>({ state: "off", elapsed: 0, kbps: 0, dropped: 0, error: null, service: "", keySet: false });
   hotkey = $state<HotkeyStatus>({ accelerator: "F8", ok: true, error: null, binds: [] });
   monitors = $state<MonitorInfo[]>([]);
   mics = $state<AudioDevice[]>([]);
@@ -58,6 +62,8 @@ class AppState {
     this.isWin11 = b.isWin11;
     this.settings = b.settings;
     this.status = b.status;
+    this.recording = b.recording;
+    this.stream = b.stream;
     this.hotkey = b.hotkey;
     this.monitors = b.monitors;
     this.mics = b.mics;
@@ -71,6 +77,8 @@ class AppState {
     applyAccent(b.settings.accent);
 
     on("status", (s) => (this.status = s));
+    on("recording", (r) => (this.recording = r));
+    on("stream", (s) => (this.stream = s));
     on("hotkey", (h) => (this.hotkey = h));
     on("settings", (s) => {
       this.settings = s;
@@ -109,6 +117,8 @@ class AppState {
     try {
       const [st, b] = await Promise.all([api.status(), api.bootstrap()]);
       this.status = st;
+      this.recording = b.recording;
+      this.stream = b.stream;
       this.settings = b.settings;
       this.hotkey = b.hotkey;
       applyAccent(b.settings.accent);
@@ -199,6 +209,34 @@ class AppState {
   clipRenamed(from: string, to: ClipInfo) {
     this.clips = this.clips.map((c) => (c.path === from ? to : c));
     if (this.playing?.path === from) this.playing = to;
+  }
+
+  /** Stars or unstars a clip, updating the list in place. */
+  async toggleFavorite(clip: ClipInfo) {
+    try {
+      const next = await api.setFavorite(clip.path, !clip.favorite);
+      this.clipRenamed(clip.path, next);
+    } catch (e) {
+      this.flash(errText(e), "error");
+    }
+  }
+
+  /** Running "Shrink for Discord" jobs, by clip path. */
+  shrinking = $state<string[]>([]);
+
+  async shrinkForDiscord(clip: ClipInfo) {
+    if (this.shrinking.includes(clip.path)) return;
+    this.shrinking = [...this.shrinking, clip.path];
+    this.flash("Making a copy for Discord…");
+    try {
+      const out = await api.shrink(clip.path);
+      this.upsertClip(out);
+      this.flash(`Copied ${out.name} (${(out.size / 1e6).toFixed(1)} MB). Paste it into Discord.`);
+    } catch (e) {
+      this.flash(errText(e), "error");
+    } finally {
+      this.shrinking = this.shrinking.filter((p) => p !== clip.path);
+    }
   }
 
   clipDeleted(path: string) {

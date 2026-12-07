@@ -29,6 +29,9 @@ pub struct HotkeyStatus {
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Save(Option<u32>),
+    Record,
+    Stream,
+    Screenshot,
     Pause,
     Mic,
     Webcam,
@@ -47,6 +50,9 @@ fn parse(accel: &str) -> Result<Shortcut, String> {
 
 fn action_of(b: &Keybind) -> Action {
     match b.action.as_str() {
+        "record" => Action::Record,
+        "stream" => Action::Stream,
+        "screenshot" => Action::Screenshot,
         "pause" => Action::Pause,
         "mic" => Action::Mic,
         "webcam" => Action::Webcam,
@@ -133,6 +139,9 @@ pub fn dispatch(app: &AppHandle, shortcut: &Shortcut) {
     let app = app.clone();
     std::thread::spawn(move || match action {
         Action::Save(secs) => crate::clip::request_save_len(&app, secs),
+        Action::Record => crate::record::toggle(&app),
+        Action::Stream => crate::stream::toggle(&app),
+        Action::Screenshot => crate::screenshot::request(&app),
         Action::Pause => crate::toggle_pause_with_notice(&app),
         Action::Mic => crate::toggle_mic(&app),
         Action::Webcam => crate::toggle_webcam(&app),

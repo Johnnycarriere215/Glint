@@ -41,7 +41,7 @@ impl Saver {
         Saver { reserved: Mutex::new(HashSet::new()), seq: AtomicU64::new(1) }
     }
 
-    fn reserve(&self, dir: &Path, stem: &str) -> PathBuf {
+    pub(crate) fn reserve(&self, dir: &Path, stem: &str) -> PathBuf {
         let mut r = self.reserved.lock();
         let taken = |p: &Path| r.contains(&p.to_string_lossy().to_lowercase());
         let p = util::unique_path(dir, stem, "mp4", &taken);
@@ -49,7 +49,7 @@ impl Saver {
         p
     }
 
-    fn release(&self, p: &Path) {
+    pub(crate) fn release(&self, p: &Path) {
         self.reserved.lock().remove(&p.to_string_lossy().to_lowercase());
     }
 }
@@ -73,8 +73,16 @@ pub fn request_save_len(app: &AppHandle, secs: Option<u32>) {
     let when = chrono::Local::now();
     let app = app.clone();
     let _ = std::thread::Builder::new().name("save".into()).spawn(move || {
+        let game = crate::game::foreground();
+        // "Clip the next few seconds too": the clip ends that much after the key.
+        let after = app.state::<SettingsStore>().get().clip_after;
+        let t_end = t_press + after as i64 * 10_000_000;
+        if after > 0 {
+            toast::show_message(&app, &format!("Saving in {after} seconds"), "Keep playing: the clip includes what happens next.");
+            std::thread::sleep(Duration::from_secs(after as u64) + Duration::from_millis(150));
+        }
         let started = Instant::now();
-        match save(&app, t_press, when, secs) {
+        match save(&app, t_end, when, secs, game.as_deref()) {
             Ok(saved) => {
                 let ms = started.elapsed().as_millis() as u64;
                 log::info!(
@@ -86,6 +94,11 @@ pub fn request_save_len(app: &AppHandle, secs: Option<u32>) {
                 let settings = app.state::<SettingsStore>().get();
                 if settings.save_sound {
                     sound::play_save();
+                }
+                if settings.copy_after_save {
+                    if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+                        let _ = util::copy_file_to_clipboard(h, Path::new(&saved.clip.path));
+                    }
                 }
                 let payload = SavedClip { clip: saved.clip.clone(), elapsed_ms: ms };
                 let _ = app.emit("clip-saved", &payload);
@@ -104,7 +117,7 @@ struct Saved {
     clip: ClipInfo,
 }
 
-fn to_s16(samples: &[f32]) -> Vec<u8> {
+pub(crate) fn to_s16(samples: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(samples.len() * 2);
     for &s in samples {
         let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
@@ -114,7 +127,7 @@ fn to_s16(samples: &[f32]) -> Vec<u8> {
 }
 
 /// Desktop + mic with a soft knee above −1 dBFS so loud moments don't clip harshly.
-fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
+pub(crate) fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
     a.iter()
         .zip(b)
         .map(|(x, y)| {
@@ -129,7 +142,13 @@ fn mix(a: &[f32], b: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-fn save(app: &AppHandle, t_press: i64, when: chrono::DateTime<chrono::Local>, secs: Option<u32>) -> Result<Saved, String> {
+fn save(
+    app: &AppHandle,
+    t_press: i64,
+    when: chrono::DateTime<chrono::Local>,
+    secs: Option<u32>,
+    game: Option<&str>,
+) -> Result<Saved, String> {
     let settings = app.state::<SettingsStore>().get();
     let rec = app.state::<Arc<Recorder>>();
     let audio = app.state::<Arc<AudioEngine>>();
@@ -194,7 +213,7 @@ fn save(app: &AppHandle, t_press: i64, when: chrono::DateTime<chrono::Local>, se
 
     let out_dir = settings.output_dir();
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("Output folder unavailable: {e}"))?;
-    let final_path = saver.reserve(&out_dir, &settings.clip_stem(when));
+    let final_path = saver.reserve(&out_dir, &settings.clip_stem(when, game));
     let part = out_dir.join(format!(
         ".{}.part",
         final_path.file_name().unwrap().to_string_lossy()
@@ -203,7 +222,7 @@ fn save(app: &AppHandle, t_press: i64, when: chrono::DateTime<chrono::Local>, se
     let result = (|| {
         let mut audio_codec = settings.audio_encoder.clone();
         for attempt in 0..2 {
-            let args = save_args(&src, list.as_deref(), &tracks, &raws, &audio_codec, &part);
+            let args = save_args(&src, list.as_deref(), &tracks, &raws, &[], &audio_codec, game, &part);
             let timeout = Duration::from_secs(30 + settings.clip_length as u64 / 2);
             let out = util::run_ffmpeg(&args, timeout).map_err(|e| e.to_string())?;
             if out.ok {
@@ -231,7 +250,7 @@ fn save(app: &AppHandle, t_press: i64, when: chrono::DateTime<chrono::Local>, se
     }
     let mut dest = final_path.clone();
     if dest.exists() {
-        dest = saver.reserve(&out_dir, &settings.clip_stem(when));
+        dest = saver.reserve(&out_dir, &settings.clip_stem(when, game));
         saver.release(&final_path);
     }
     std::fs::rename(&part, &dest).map_err(|e| format!("Couldn't finish the file: {e}"))?;
@@ -252,7 +271,7 @@ fn save(app: &AppHandle, t_press: i64, when: chrono::DateTime<chrono::Local>, se
 
 /// ffconcat list: one byte-concatenated entry per capture session; every entry
 /// but the last carries its duration on the output timeline.
-fn ffconcat(src: &crate::recorder::SaveSource) -> String {
+pub(crate) fn ffconcat(src: &crate::recorder::SaveSource) -> String {
     let mut out = String::from("ffconcat version 1.0\n");
     for part in &src.parts {
         // Forward slashes; a quote inside a quoted token is written as '\''.
@@ -266,12 +285,18 @@ fn ffconcat(src: &crate::recorder::SaveSource) -> String {
     out
 }
 
-fn save_args(
+/// FFmpeg arguments that write `src` plus the raw PCM `raws` (one per track,
+/// s16le 48 kHz stereo; `skips[i]` seconds are dropped from the start of
+/// raw `i`, missing = 0) as an MP4 at `out`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_args(
     src: &crate::recorder::SaveSource,
     list: Option<&Path>,
     tracks: &[(&str, Vec<f32>)],
     raws: &[PathBuf],
+    skips: &[f64],
     audio_codec: &str,
+    game: Option<&str>,
     out: &Path,
 ) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
@@ -296,7 +321,11 @@ fn save_args(
             p(&["-t", &t, "-i", &format!("concat:{concat}")]);
         }
     }
-    for r in raws {
+    for (i, r) in raws.iter().enumerate() {
+        let skip = skips.get(i).copied().unwrap_or(0.0);
+        if skip > 0.0005 {
+            p(&["-ss", &format!("{skip:.4}")]);
+        }
         p(&["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", &r.to_string_lossy()]);
     }
     p(&["-map", "0:v:0"]);
@@ -317,7 +346,10 @@ fn save_args(
         // so players start exactly at the clip start with no re-encode.
         p(&["-output_ts_offset", &format!("-{:.4}", src.offset)]);
     }
-    p(&["-movflags", "+faststart", "-f", "mp4"]);
+    if let Some(g) = game {
+        p(&["-metadata", &format!("{}={g}", library::GAME_KEY)]);
+    }
+    p(&["-movflags", "+faststart+use_metadata_tags", "-f", "mp4"]);
     a.push(out.to_string_lossy().into_owned());
     a
 }
@@ -406,7 +438,7 @@ pub fn trim(
         a.extend(["-ss".into(), format!("{start:.4}"), "-i".into(), path.to_string_lossy().into_owned()]);
         a.extend(["-t".into(), format!("{dur:.4}")]);
         a.extend(common_out.clone());
-        a.extend(["-c".into(), "copy".into(), "-movflags".into(), "+faststart".into(), "-f".into(), "mp4".into()]);
+        a.extend(["-c".into(), "copy".into(), "-movflags".into(), "+faststart+use_metadata_tags".into(), "-f".into(), "mp4".into()]);
         a.push(part.to_string_lossy().into_owned());
         run(a)
     } else {
@@ -445,7 +477,7 @@ pub fn trim(
             let enc = encoder::encoder_args(choice, &params);
             a.extend(enc);
             a.extend(["-c:a".into(), settings.audio_encoder.clone(), "-b:a".into(), "160k".into()]);
-            a.extend(["-movflags".into(), "+faststart".into(), "-f".into(), "mp4".into()]);
+            a.extend(["-movflags".into(), "+faststart+use_metadata_tags".into(), "-f".into(), "mp4".into()]);
             a.push(part.to_string_lossy().into_owned());
             match run(a) {
                 Ok(()) => {

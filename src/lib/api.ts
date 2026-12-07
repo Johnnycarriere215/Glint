@@ -29,7 +29,33 @@ export interface CameraInfo {
   name: string;
 }
 
-export type BindAction = "save" | "pause" | "mic" | "webcam" | "show" | "library";
+export type BindAction = "save" | "record" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "show" | "library";
+
+export type StreamService = "twitch" | "youtube" | "custom";
+
+/** A plain (start/stop) recording. */
+export interface RecordingStatus {
+  active: boolean;
+  /** Seconds since the start. */
+  elapsed: number;
+  /** It will be saved at 720p (ran past a minute). */
+  downscaled: boolean;
+  /** Stopped and being written. */
+  finishing: boolean;
+}
+
+export type StreamState = "off" | "connecting" | "live" | "reconnecting" | "error";
+
+export interface StreamStatus {
+  state: StreamState;
+  elapsed: number;
+  kbps: number;
+  dropped: number;
+  error: string | null;
+  service: string;
+  /** A stream key is saved (the key itself never reaches the UI). */
+  keySet: boolean;
+}
 
 export interface Keybind {
   action: BindAction;
@@ -66,6 +92,19 @@ export interface Settings {
   keybinds: Keybind[];
   outputDir: string;
   filenamePattern: string;
+  /** Put each new clip and screenshot on the clipboard. */
+  copyAfterSave: boolean;
+  /** Seconds a save keeps recording after the key (0, 5, 10, 15). */
+  clipAfter: number;
+  /** Recordings that run past a minute are saved at 720p. */
+  recordDownscale: boolean;
+  streamService: StreamService;
+  /** Server URL for "custom". */
+  streamServer: string;
+  streamHeight: 720 | 900 | 1080;
+  streamFps: 30 | 60;
+  /** Video bitrate, kbps. */
+  streamBitrate: number;
   startWithWindows: boolean;
   theme: "system" | "dark" | "light";
   accent: string;
@@ -138,6 +177,9 @@ export interface ClipInfo {
   fps: number;
   audioTracks: string[];
   thumb: string | null;
+  /** The game it was made in, if Glint knew. */
+  game: string | null;
+  favorite: boolean;
 }
 
 export interface Mp4Info {
@@ -165,6 +207,8 @@ export interface Bootstrap {
   /** Loopback latency compensation applied to desktop audio. */
   desktopLatencyMs: number;
   dark: boolean;
+  recording: RecordingStatus;
+  stream: StreamStatus;
 }
 
 export interface Devices {
@@ -216,7 +260,16 @@ export const api = {
   layoutInfo: () => invoke<LayoutInfo | null>("layout_info"),
   updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
   saveClip: () => invoke<void>("save_clip"),
+  /** Pauses or resumes the replay buffer (clipping). */
   toggleRecording: () => invoke<boolean>("toggle_recording"),
+  /** Starts or stops a plain recording. */
+  record: () => invoke<RecordingStatus>("record_toggle"),
+  recordingStatus: () => invoke<RecordingStatus>("recording_status"),
+  /** Goes live or ends the stream. */
+  stream: () => invoke<StreamStatus>("stream_toggle"),
+  streamStatus: () => invoke<StreamStatus>("stream_status"),
+  /** Saves the stream key encrypted; an empty key removes it. */
+  setStreamKey: (key: string) => invoke<StreamStatus>("set_stream_key", { key }),
   redetect: () => invoke<void>("redetect_encoders"),
   listClips: () => invoke<ClipInfo[]>("list_clips"),
   thumb: (path: string) => invoke<string>("clip_thumb", { path }),
@@ -227,6 +280,10 @@ export const api = {
   /** Puts the clip file on the clipboard, for pasting into a chat or folder. */
   copy: (path: string) => invoke<void>("copy_clip", { path }),
   openFolder: () => invoke<void>("open_folder"),
+  /** A copy under Discord's 10 MB limit (re-encoded), also put on the clipboard. */
+  shrink: (path: string) => invoke<ClipInfo>("shrink_clip", { path }),
+  setFavorite: (path: string, on: boolean) => invoke<ClipInfo>("set_favorite", { path, on }),
+  screenshot: () => invoke<void>("take_screenshot"),
   rename: (path: string, name: string) => invoke<ClipInfo>("rename_clip", { path, name }),
   remove: (path: string) => invoke<void>("delete_clip", { path }),
   trim: (path: string, start: number, end: number, muteDesktop: boolean, muteMic: boolean) =>
@@ -255,6 +312,8 @@ export interface EventMap {
   "window-visibility": boolean;
   toast: ToastPayload;
   "toast-thumb": { id: number; thumb: string };
+  recording: RecordingStatus;
+  stream: StreamStatus;
 }
 
 /** Subscribes to a backend event; returns an unsubscribe function. */

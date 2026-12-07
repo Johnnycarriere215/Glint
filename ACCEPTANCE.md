@@ -40,18 +40,33 @@ setup wasn't available here, not that it failed.
 | Thumbnail retry | **Pass** | With the clip file exclusively locked the thumbnail failed, then loaded on the third retry once unlocked. |
 | Installer | **Pass** | `Glint_1.2.1_x64-setup.exe /S` over 1.2.0 → 1.2.1 running, recording with the camera. |
 
+## 1.3.0 additions (2026-12-06, same machine)
+
+| Change | Result | Evidence |
+|---|---|---|
+| Game-aware clip names (`{game} {date} {time}`) | **Pass** | Notepad in front → "Notepad 2026-12-06 17-28-47.mp4"; the game is stored as `glint_game` MP4 metadata, survives lossless and re-encoded trims, and fills the Library's game filter. Old default pattern migrated (settings v4). |
+| Recording (start / stop) | **Pass** | 15.41 s at 1080p60 with 3 audio tracks; audio−video offset 277.8 ms vs 288.9 ms for a clip of the same moment (the offset is the test sound's own playback latency). |
+| Long recordings switch to 720p after a minute | **Pass** | 77.4 s at 1280x720 60 fps, decodes with zero errors. Conversion runs on its own thread; the buffer went 32 → 18 segments mid-recording as batches finished, so it stays bounded. 720p sync 274.6 ms (same as a clip). |
+| Streaming (RTMP) | **Pass** | Local RTMP server received 27.5 s of 1080p60 H.264 + AAC at 6421 kbps, 0 dropped, decodes cleanly; stream FFmpeg 6.8% CPU / 222 MB; clips keep working while live; sync 308.8 ms vs 308.9 ms for a clip during the stream. |
+| Stream key never in plain text | **Pass** | Stored DPAPI-encrypted in `stream.key` (246 bytes); not in settings.json, never sent to the UI or logged. |
+| Shrink for Discord | **Pass** | 63.3 MB 30 s 1080p60 clip → "… (Discord).mp4", 9.23 MB at 720p in 5.9 s, put on the clipboard; original untouched. |
+| Screenshot key | **Pass** | `take_screenshot` → 1920x1080 PNG named like a clip, in the clips folder. |
+| Copy new clips | **Pass** | With the setting on, the saved clip was on the clipboard as a file drop (CF_HDROP) right after saving. |
+| Keep going after the key (5 s) | **Pass** | Pressed at 17:54:00.7; the clip finished at 17:54:06.3 and holds the 30 s up to 5 s after the press. |
+| Favourites | **Pass** | Star saved in `favorites.json`, shown on the card and in the player; the Library's "Favourites (1)" filter showed exactly that clip. Renames carry the star; deletes drop it. |
+
 ## NEVER-DO list
 
 | Rule | Status |
 |---|---|
-| No video re-encode on normal save | Kept: segments joined with `-c copy`; only audio is encoded. |
+| No video re-encode on normal save | Kept: segments joined with `-c copy`; only audio is encoded. Re-encoding happens only when asked (trim, Shrink for Discord) into a new file, or for recordings past a minute when "Long recordings at 720p" is on. |
 | No growing buffer file / unlimited segments | Kept: 2 s segments, older than clip length + 4 s deleted. |
 | Never block the UI or the hotkey handler | Kept: saves, trims and shortcut actions run on background threads. |
 | No Electron / OBS / web capture | Kept: Tauri + FFmpeg `ddagrab` + WASAPI. |
 | No CDN | Kept: Inter, Lucide and all assets are bundled; CSP allows only local sources. |
 | Never overwrite or delete a clip without confirmation | Kept: trims and renames use unique names; delete asks first and uses the Recycle Bin. |
 | Save only into the chosen folder | Kept: clips are written only to the output folder (recreated if it was deleted). |
-| No telemetry, accounts, uploads or network calls | Kept: the app makes no network requests. (Building from source downloads FFmpeg once.) |
+| No telemetry, accounts, uploads or network calls | Kept, with one user-started exception since 1.3.0: while the user is live, FFmpeg sends the stream to the RTMP(S) server they chose. Nothing else is ever sent. (Building from source downloads FFmpeg once.) |
 | No stock-looking UI | Kept: custom controls throughout (select, segmented, slider, meters, dialogs, menus). |
 | No orphan FFmpeg | Kept: Job Object with kill-on-close. |
 | Don't skip the checklist | This file. |

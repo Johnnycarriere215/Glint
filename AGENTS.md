@@ -34,6 +34,9 @@ src-tauri/src/
   clip.rs            save (stream copy + AAC from the rings) and trim
   library.rs         clip list, metadata, thumbnails, rename, delete
   layout.rs          the OBS-style layout editor window and its live screen preview
+  game.rs            names the game/app in the foreground (clip names, library filter)
+  record.rs          start/stop recordings: holds buffer segments, spills audio, 720p after 1 min
+  stream.rs          live streaming (own FFmpeg → RTMP), DPAPI-encrypted stream key
   hotkey.rs tray.rs toast.rs window.rs   OS-facing bits and windows
   util.rs            QPC clock, folders, Job Object, windowless FFmpeg spawning
 src/
@@ -97,13 +100,18 @@ for a test.
 ## Rules (never break these)
 
 - **No video re-encode on a normal save.** Saves stream-copy the buffered segments; only audio
-  is encoded. Trimming may re-encode only when the user asks for it.
+  is encoded. Trimming and "Shrink for Discord" may re-encode only when the user asks for it,
+  and always into a new file.
 - **No growing buffer.** 2 s segments; anything older than clip length + 4 s is deleted.
 - **Never block the UI thread or the hotkey handler.** Saves, trims, device listing and FFmpeg
   probes run on background threads or `spawn_blocking`. A command that creates a window must
   be `async` (a sync command that builds a window deadlocks on Windows).
-- **No network.** No CDN, no telemetry, no update checks. The CSP in `tauri.conf.json` allows
-  only local sources; keep it that way.
+- **No network, except a stream the user starts.** No CDN, no telemetry, no update checks, no
+  data collection. The only connection Glint ever makes is the stream FFmpeg sends to the
+  user's chosen RTMP(S) server between Go live and End stream (`stream.rs`). The CSP in
+  `tauri.conf.json` allows only local sources; keep it that way.
+- **Never keep the stream key in plain text.** It's DPAPI-encrypted in `stream.key`, never in
+  settings.json, never sent to the UI or written to the log.
 - **Never overwrite or delete a user's clip without asking.** New files get ` (2)`, ` (3)`…;
   delete goes to the Recycle Bin after a confirm dialog.
 - **Write clips only to the chosen output folder.**

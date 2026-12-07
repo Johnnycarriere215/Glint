@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
-  import { api } from "../lib/api";
+  import { api, errText } from "../lib/api";
   import { resLabel } from "../lib/format";
   import StatusDot from "../components/StatusDot.svelte";
   import Keycap from "../components/Keycap.svelte";
@@ -20,10 +20,13 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
+  import Circle from "@lucide/svelte/icons/circle";
+  import Square from "@lucide/svelte/icons/square";
+  import Radio from "@lucide/svelte/icons/radio";
 
   const s = $derived(app.settings!);
   const st = $derived(app.status);
-  const state = $derived(st?.state ?? "starting");
+  const recState = $derived(st?.state ?? "starting");
   const len = $derived(s.clipLength);
   const recent = $derived(app.clips.slice(0, 3));
   const folderName = $derived(
@@ -31,11 +34,11 @@
   );
 
   const headline = $derived(
-    state === "recording"
+    recState === "recording"
       ? `Recording · last ${len}s`
-      : state === "paused"
+      : recState === "paused"
         ? "Paused"
-        : state === "error"
+        : recState === "error"
           ? "Recording stopped"
           : st?.detecting
             ? "Finding the best encoder…"
@@ -44,7 +47,7 @@
 
   // `buffered` is computed on request; poll it while the buffer is still filling.
   $effect(() => {
-    if (!app.visible || state !== "recording") return;
+    if (!app.visible || recState !== "recording") return;
     const t = setInterval(async () => {
       if ((app.status?.buffered ?? 0) >= len - 0.05) return;
       try {
@@ -55,6 +58,61 @@
   });
 
   const fill = $derived(st && len ? Math.min(1, st.buffered / len) : 0);
+
+  // ------------------------------------------------------------ record & stream
+  const rec = $derived(app.recording);
+  const live = $derived(app.stream);
+  const clock = (secs: number) => {
+    const t = Math.floor(secs);
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const ss = String(t % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  };
+  // The backend sends the elapsed time every second; tick locally in between.
+  let now = $state(Date.now());
+  let recAt = $state(Date.now());
+  let liveAt = $state(Date.now());
+  $effect(() => {
+    void app.recording;
+    recAt = Date.now();
+  });
+  $effect(() => {
+    void app.stream;
+    liveAt = Date.now();
+  });
+  $effect(() => {
+    if (!app.visible || !(rec.active || live.state === "live")) return;
+    const t = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(t);
+  });
+  const recElapsed = $derived(rec.active ? rec.elapsed + Math.max(0, now - recAt) / 1000 : 0);
+  const liveElapsed = $derived(live.state === "live" ? live.elapsed + Math.max(0, now - liveAt) / 1000 : 0);
+  const recNote = $derived(
+    rec.finishing
+      ? "Saving your recording…"
+      : rec.active
+        ? rec.downscaled
+          ? "Past a minute: it will be saved at 720p."
+          : s.recordDownscale && (st?.height ?? 0) > 720
+            ? "Under a minute it keeps full quality; longer recordings are saved at 720p."
+            : "Clips keep working while you record."
+        : "Record for as long as you like. Saved to " + folderName + ".",
+  );
+  const liveNote = $derived(
+    live.state === "live"
+      ? `${Math.round(live.kbps)} kbps${live.dropped ? ` · ${live.dropped} dropped frames` : ""}`
+      : live.state === "connecting"
+        ? `Connecting to ${live.service}…`
+        : live.state === "reconnecting"
+          ? "Connection dropped. Reconnecting…"
+          : live.state === "error"
+            ? (live.error ?? "The stream stopped.")
+            : live.keySet
+              ? `Stream to ${s.streamService === "twitch" ? "Twitch" : s.streamService === "youtube" ? "YouTube" : "your server"}. Clips keep working while you're live.`
+              : "Add your stream key in Settings to go live.",
+  );
+  const run = (f: () => Promise<unknown>) => f().catch((e) => app.flash(errText(e), "error"));
 </script>
 
 <div class="home">
@@ -62,16 +120,16 @@
     <h1 class="title">Home</h1>
   </header>
 
-  <section class="card hero" class:live={state === "recording"}>
+  <section class="card hero" class:live={recState === "recording"}>
     <div class="main">
       <div class="state">
         <StatusDot state={st?.state} size={10} />
         <h2 class="heading">{headline}</h2>
       </div>
 
-      {#if state === "error"}
+      {#if recState === "error"}
         <p class="desc">{st?.error ?? "The recorder stopped unexpectedly."}</p>
-      {:else if state === "paused"}
+      {:else if recState === "paused"}
         <p class="desc">Nothing is being recorded. Resume to keep the last {len} seconds ready to save.</p>
       {:else}
         <p class="desc">
@@ -130,16 +188,16 @@
     </div>
 
     <div class="side">
-      {#if state === "paused"}
+      {#if recState === "paused"}
         <button class="btn primary lg" onclick={() => app.togglePause()}>
           <Play size={16} />Resume recording
         </button>
-      {:else if state === "error"}
+      {:else if recState === "error"}
         <button class="btn lg" onclick={() => api.redetect()}>
           <RotateCcw size={16} />Try again
         </button>
       {:else}
-        <button class="btn primary lg save" disabled={state !== "recording"} onclick={() => app.saveNow()}>
+        <button class="btn primary lg save" disabled={recState !== "recording"} onclick={() => app.saveNow()}>
           {#if app.saving > 0}
             <LoaderCircle size={16} class="spin" />Saving…
           {:else}
@@ -147,12 +205,54 @@
           {/if}
         </button>
       {/if}
-      <div class="buffer" class:dim={state !== "recording"}>
+      <div class="buffer" class:dim={recState !== "recording"}>
         <div class="bar"><span style:transform="scaleX({fill})"></span></div>
         <span class="caption num">
-          {#if state === "recording"}{Math.floor(st?.buffered ?? 0)}s of {len}s buffered{:else}Buffer empty{/if}
+          {#if recState === "recording"}{Math.floor(st?.buffered ?? 0)}s of {len}s buffered{:else}Buffer empty{/if}
         </span>
       </div>
+    </div>
+  </section>
+
+  <section class="card actions">
+    <div class="act">
+      <div class="act-text">
+        <p class="act-title">
+          {#if rec.active}<span class="rec-dot" aria-hidden="true"></span>Recording <span class="num">{clock(recElapsed)}</span>
+          {:else}Record{/if}
+        </p>
+        <p class="caption">{recNote}</p>
+      </div>
+      <button
+        class="btn"
+        class:danger={rec.active}
+        disabled={rec.finishing || (!rec.active && recState !== "recording")}
+        onclick={() => run(api.record)}
+      >
+        {#if rec.finishing}<LoaderCircle size={15} class="spin" />Saving…
+        {:else if rec.active}<Square size={14} />Stop
+        {:else}<Circle size={14} />Start recording{/if}
+      </button>
+    </div>
+    <div class="act">
+      <div class="act-text">
+        <p class="act-title">
+          {#if live.state === "live"}<span class="live-tag">Live</span><span class="num">{clock(liveElapsed)}</span>
+          {:else}Stream{/if}
+        </p>
+        <p class="caption" class:err={live.state === "error"}>{liveNote}</p>
+      </div>
+      {#if !live.keySet && live.state === "off"}
+        <button class="btn" onclick={() => app.go("settings")}>Set up</button>
+      {:else}
+        <button
+          class="btn"
+          class:danger={live.state !== "off" && live.state !== "error"}
+          onclick={() => run(api.stream)}
+        >
+          {#if live.state === "off" || live.state === "error"}<Radio size={15} />Go live{:else}<Square size={14} />End stream{/if}
+        </button>
+      {/if}
     </div>
   </section>
 
@@ -325,6 +425,71 @@
     background: var(--accent);
     transform-origin: left;
     transition: transform 1s linear;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 0;
+    margin-top: -16px;
+  }
+
+  .act {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 20px 16px 24px;
+    min-width: 0;
+  }
+
+  .act + .act {
+    border-left: 1px solid var(--border);
+  }
+
+  .act-text {
+    min-width: 0;
+  }
+
+  .act-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .act .caption {
+    margin-top: 2px;
+  }
+
+  .act .caption.err {
+    color: var(--danger);
+  }
+
+  .act .btn {
+    flex-shrink: 0;
+  }
+
+  .act :global(.spin) {
+    animation: spin 0.9s linear infinite;
+  }
+
+  .rec-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--danger);
+  }
+
+  .live-tag {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   .section-head {

@@ -117,6 +117,9 @@ struct Buffer {
     retain_secs: f64,
     clip_length: u32,
     pending_delete: Vec<PathBuf>,
+    /// While a recording runs: footage from this QPC instant on is kept
+    /// whatever the clip length (see `record.rs`).
+    hold_from: Option<i64>,
 }
 
 fn to_100ns(secs: f64) -> i64 {
@@ -128,7 +131,7 @@ impl Buffer {
     /// available to saves (an interruption, not a deliberate change); the segment
     /// it was writing when it stopped is salvaged up to its last frame.
     fn reset(&mut self, session: u64, fmt: Arc<str>, frame_dur: f64, keep: bool) {
-        if keep {
+        if keep || self.hold_from.is_some() {
             if let Some(p) = self.current_path.take() {
                 let end = self.last_frame + self.frame_dur;
                 match self.anchor {
@@ -204,7 +207,10 @@ impl Buffer {
 
     /// Drops segments no clip can need any more (older than clip length + 4 s).
     fn trim(&mut self, now_qpc: i64) {
-        let keep_after = now_qpc - to_100ns(self.retain_secs);
+        let mut keep_after = now_qpc - to_100ns(self.retain_secs);
+        if let Some(h) = self.hold_from {
+            keep_after = keep_after.min(h);
+        }
         while let Some(front) = self.completed.front() {
             if front.qpc1 <= keep_after {
                 let s = self.completed.pop_front().unwrap();
@@ -293,6 +299,7 @@ impl Recorder {
                 retain_secs: 64.0,
                 clip_length: 30,
                 pending_delete: Vec::new(),
+                hold_from: None,
             })),
             status: Mutex::new(RecStatus {
                 state: RecState::Starting,
@@ -445,6 +452,38 @@ impl Recorder {
             offset: (start_eff - seg0_qpc) as f64 / 1e7,
             duration,
         })
+    }
+
+    /// Keeps footage from `from` (QPC) on, or releases it (`None`).
+    pub fn hold(&self, from: Option<i64>) {
+        self.buffer.lock().hold_from = from;
+    }
+
+    /// Segments overlapping `[from, to]` (QPC) in time order, including the one
+    /// being written (its `qpc1` is the latest frame so far).
+    pub fn segments_between(&self, from: i64, to: i64) -> Vec<Segment> {
+        let b = self.buffer.lock();
+        let mut out: Vec<Segment> =
+            b.completed.iter().filter(|s| s.qpc1 > from && s.qpc0 < to).cloned().collect();
+        if let (Some(cp), Some(anchor)) = (&b.current_path, b.anchor) {
+            let qpc0 = anchor + to_100ns(b.current_start);
+            let qpc1 = anchor + to_100ns(b.last_frame + b.frame_dur);
+            if qpc0 < to && qpc1 > from && cp.exists() {
+                out.push(Segment { path: cp.clone(), session: b.session, qpc0, qpc1, fmt: b.fmt.clone() });
+            }
+        }
+        out
+    }
+
+    /// Finished segments only (safe to read whole), overlapping `[from, to]`.
+    pub fn completed_between(&self, from: i64, to: i64) -> Vec<Segment> {
+        self.buffer.lock().completed.iter().filter(|s| s.qpc1 > from && s.qpc0 < to).cloned().collect()
+    }
+
+    /// The capture size and fps of the running session.
+    pub fn capture_size(&self) -> (u32, u32, u32) {
+        let s = self.status.lock();
+        (s.width, s.height, s.fps)
     }
 
     pub fn current_encoder(&self) -> Option<EncoderKind> {

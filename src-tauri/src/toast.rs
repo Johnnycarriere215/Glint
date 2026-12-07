@@ -139,14 +139,19 @@ fn next_id() -> u64 {
 }
 
 pub fn show_saved(app: &AppHandle, clip: &ClipInfo) {
-    let id = next_id();
     let secs = clip.duration.round() as u64;
+    show_saved_as(app, clip, format!("Clip saved · {secs}s"));
+}
+
+/// The saved toast with a custom title (recordings).
+pub fn show_saved_as(app: &AppHandle, clip: &ClipInfo, title: String) {
+    let id = next_id();
     show(
         app,
         ToastPayload {
             id,
             kind: "saved",
-            title: format!("Clip saved · {secs}s"),
+            title,
             subtitle: clip.name.clone(),
             path: Some(clip.path.clone()),
             thumb: clip.thumb.clone(),
@@ -169,6 +174,25 @@ pub fn show_saved(app: &AppHandle, clip: &ClipInfo) {
             let _ = app2.emit("clips-changed", ());
         }
     });
+}
+
+/// A saved-file toast for something that isn't a clip (screenshots): the file
+/// is its own thumbnail.
+pub fn show_file(app: &AppHandle, title: &str, subtitle: &str, path: &std::path::Path) {
+    let p = path.to_string_lossy().into_owned();
+    show(
+        app,
+        ToastPayload {
+            id: next_id(),
+            kind: "saved",
+            title: title.to_string(),
+            subtitle: subtitle.to_string(),
+            path: Some(p.clone()),
+            thumb: Some(p),
+            dark: true,
+            accent: String::new(),
+        },
+    );
 }
 
 pub fn show_message(app: &AppHandle, title: &str, subtitle: &str) {

@@ -13,7 +13,15 @@ pub const MIN_CLIP: u32 = 5;
 pub const MAX_CLIP: u32 = 600;
 /// Settings schema version. v2: default clip length 60 s → 30 s.
 /// v3: webcam corner/size presets → free placement (x, y, width, aspect).
-const VERSION: u32 = 3;
+/// v4: the default file name starts with the game ("{game} {date} {time}").
+const VERSION: u32 = 4;
+/// Old default file name pattern, moved to [`DEFAULT_PATTERN`] in v4.
+const OLD_PATTERN: &str = "Glint {date} {time}";
+const DEFAULT_PATTERN: &str = "{game} {date} {time}";
+/// Stream services with a fixed ingest server; "custom" uses `stream_server`.
+pub const STREAM_SERVICES: [(&str, &str); 2] =
+    [("twitch", "rtmp://live.twitch.tv/app"), ("youtube", "rtmp://a.rtmp.youtube.com/live2")];
+pub const STREAM_HEIGHTS: [u32; 3] = [720, 900, 1080];
 pub const FPS_OPTIONS: [u32; 4] = [30, 60, 120, 144];
 /// Default camera box (x, y, width): medium, bottom-right on a 16:9 screen.
 pub const WEBCAM_DEFAULT: (f64, f64, f64) = (0.766, 0.755, 0.22);
@@ -37,7 +45,10 @@ pub struct Keybind {
     pub seconds: u32,
 }
 
-pub const BIND_ACTIONS: [&str; 6] = ["save", "pause", "mic", "webcam", "show", "library"];
+pub const BIND_ACTIONS: [&str; 9] =
+    ["save", "record", "stream", "screenshot", "pause", "mic", "webcam", "show", "library"];
+/// Seconds a save keeps recording after the key ("clip the next few seconds too").
+pub const CLIP_AFTER_OPTIONS: [u32; 4] = [0, 5, 10, 15];
 const MAX_BINDS: usize = 16;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -85,6 +96,22 @@ pub struct Settings {
     /// Empty = the user's Downloads folder.
     pub output_dir: String,
     pub filename_pattern: String,
+    /// Put each new clip (and screenshot) on the clipboard, ready to paste.
+    pub copy_after_save: bool,
+    /// A save waits this many seconds after the key, so the clip ends later.
+    pub clip_after: u32,
+    /// Recordings that run past a minute are saved at 720p (smaller files).
+    pub record_downscale: bool,
+    // Streaming
+    /// "twitch" | "youtube" | "custom"
+    pub stream_service: String,
+    /// Server URL for "custom" (rtmp:// or rtmps://).
+    pub stream_server: String,
+    /// Output height (720 / 900 / 1080), never above the display's.
+    pub stream_height: u32,
+    pub stream_fps: u32,
+    /// Video bitrate in kbps.
+    pub stream_bitrate: u32,
     // General
     pub start_with_windows: bool,
     /// "system" | "dark" | "light"
@@ -129,7 +156,15 @@ impl Default for Settings {
             hotkey: "F8".into(),
             keybinds: Vec::new(),
             output_dir: String::new(),
-            filename_pattern: "Glint {date} {time}".into(),
+            filename_pattern: DEFAULT_PATTERN.into(),
+            copy_after_save: false,
+            clip_after: 0,
+            record_downscale: true,
+            stream_service: "twitch".into(),
+            stream_server: String::new(),
+            stream_height: 1080,
+            stream_fps: 60,
+            stream_bitrate: 6000,
             start_with_windows: true,
             theme: "system".into(),
             accent: "#4C8DFF".into(),
@@ -150,6 +185,9 @@ impl Settings {
         if self.version < 2 && self.clip_length == 60 {
             // The old default: move to the new one.
             self.clip_length = d.clip_length;
+        }
+        if self.version < 4 && self.filename_pattern == OLD_PATTERN {
+            self.filename_pattern = DEFAULT_PATTERN.into();
         }
         self.version = VERSION;
         if self.clip_length == 0 {
@@ -214,6 +252,20 @@ impl Settings {
         if self.filename_pattern.trim().is_empty() {
             self.filename_pattern = d.filename_pattern.clone();
         }
+        if !matches!(self.stream_service.as_str(), "twitch" | "youtube" | "custom") {
+            self.stream_service = d.stream_service.clone();
+        }
+        self.stream_server = self.stream_server.trim().to_string();
+        if !STREAM_HEIGHTS.contains(&self.stream_height) {
+            self.stream_height = d.stream_height;
+        }
+        if !matches!(self.stream_fps, 30 | 60) {
+            self.stream_fps = d.stream_fps;
+        }
+        self.stream_bitrate = self.stream_bitrate.clamp(1000, 20000);
+        if !CLIP_AFTER_OPTIONS.contains(&self.clip_after) {
+            self.clip_after = 0;
+        }
         if !matches!(self.theme.as_str(), "system" | "dark" | "light") {
             self.theme = d.theme.clone();
         }
@@ -236,14 +288,15 @@ impl Settings {
         }
     }
 
-    /// File stem for a clip saved at `when`.
-    pub fn clip_stem(&self, when: chrono::DateTime<chrono::Local>) -> String {
+    /// File stem for a clip saved at `when` while `game` was in front.
+    pub fn clip_stem(&self, when: chrono::DateTime<chrono::Local>, game: Option<&str>) -> String {
         let s = self
             .filename_pattern
+            .replace("{game}", game.unwrap_or("Glint"))
             .replace("{date}", &when.format("%Y-%m-%d").to_string())
             .replace("{time}", &when.format("%H-%M-%S").to_string())
             .replace("{length}", &format!("{}s", self.clip_length));
-        util::sanitize_file_stem(&s)
+        util::sanitize_file_stem(&s.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 }
 
@@ -318,5 +371,16 @@ impl SettingsStore {
                 log::error!("save settings: {e}");
             }
         }
+    }
+}
+
+impl Settings {
+    /// The RTMP server for the chosen service.
+    pub fn stream_url(&self) -> String {
+        STREAM_SERVICES
+            .iter()
+            .find(|(id, _)| *id == self.stream_service)
+            .map(|(_, url)| url.to_string())
+            .unwrap_or_else(|| self.stream_server.clone())
     }
 }

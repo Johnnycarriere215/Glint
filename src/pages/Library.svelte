@@ -27,9 +27,34 @@
 
   $effect(() => localStorage.setItem("glint.sort", sort));
 
+  // Games the clips were made in, most clips first.
+  const ALL = "";
+  // Not a possible game name: the "Favourites" choice in the same menu.
+  const FAV = "fav";
+  let game = $state(ALL);
+  const favCount = $derived(app.clips.filter((c) => c.favorite).length);
+  const games = $derived.by(() => {
+    const n = new Map<string, number>();
+    for (const c of app.clips) if (c.game) n.set(c.game, (n.get(c.game) ?? 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  });
+  const gameOptions = $derived([
+    { value: ALL, label: games.length ? "All games" : "All clips" },
+    ...(favCount ? [{ value: FAV, label: `Favourites (${favCount})` }] : []),
+    ...games.map(([g, count]) => ({ value: g, label: `${g} (${count})` })),
+  ]);
+  // A game whose last clip was deleted falls back to all.
+  $effect(() => {
+    if (game === FAV ? !favCount : game !== ALL && !games.some(([g]) => g === game)) game = ALL;
+  });
+
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const list = q ? app.clips.filter((c) => c.name.toLowerCase().includes(q)) : [...app.clips];
+    const list = app.clips.filter(
+      (c) =>
+        (game === ALL || (game === FAV ? c.favorite : c.game === game)) &&
+        (!q || c.name.toLowerCase().includes(q) || (c.game ?? "").toLowerCase().includes(q)),
+    );
     const by: Record<Sort, (a: (typeof list)[0], b: (typeof list)[0]) => number> = {
       new: (a, b) => b.modified - a.modified,
       old: (a, b) => a.modified - b.modified,
@@ -76,6 +101,9 @@
           <button class="clear" aria-label="Clear search" onclick={() => ((query = ""), searchEl?.focus())}><X size={13} /></button>
         {/if}
       </label>
+      {#if games.length || favCount}
+        <Select label="Show" options={gameOptions} value={game} onchange={(v) => (game = v)} width={170} />
+      {/if}
       <Select label="Sort" options={SORTS} value={sort} onchange={(v) => (sort = v)} width={150} />
       <button class="icon-btn" title="Open folder" aria-label="Open clips folder" onclick={() => api.openFolder()}>
         <FolderOpen size={16} />
@@ -98,10 +126,10 @@
     </div>
   {:else if app.clipsLoaded}
     <div class="empty">
-      {#if query}
+      {#if query || game !== ALL}
         <Search size={28} strokeWidth={1.5} />
-        <p class="heading">No clips match “{query}”</p>
-        <button class="btn sm" onclick={() => (query = "")}>Clear search</button>
+        <p class="heading">{query ? `No clips match “${query}”` : game === FAV ? "No favourites yet" : `No clips from ${game}`}</p>
+        <button class="btn sm" onclick={() => ((query = ""), (game = ALL))}>Show all clips</button>
       {:else}
         <Film size={28} strokeWidth={1.5} />
         <p class="heading">No clips yet</p>

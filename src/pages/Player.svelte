@@ -21,6 +21,8 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Zap from "@lucide/svelte/icons/zap";
   import Maximize from "@lucide/svelte/icons/maximize";
+  import Star from "@lucide/svelte/icons/star";
+  import Minimize2 from "@lucide/svelte/icons/minimize-2";
 
   let { clip }: { clip: ClipInfo } = $props();
 
@@ -254,6 +256,20 @@
             .copy(clip.path)
             .then(() => app.flash("Copied. Paste it into a chat or a folder."))
             .catch((e) => app.flash(errText(e), "error"))}><Copy size={16} /></button>
+      <button
+        class="icon-btn"
+        title="Shrink for Discord: a copy under 10 MB, put on the clipboard"
+        aria-label="Shrink for Discord"
+        disabled={app.shrinking.includes(clip.path)}
+        onclick={() => app.shrinkForDiscord(clip)}
+        >{#if app.shrinking.includes(clip.path)}<LoaderCircle size={16} class="spin" />{:else}<Minimize2 size={16} />{/if}</button>
+      <button
+        class="icon-btn"
+        class:on={clip.favorite}
+        title={clip.favorite ? "Remove from favourites" : "Add to favourites"}
+        aria-label="Favourite"
+        aria-pressed={clip.favorite}
+        onclick={() => app.toggleFavorite(clip)}><Star size={16} fill={clip.favorite ? "currentColor" : "none"} /></button>
       <button class="icon-btn" title="Show in folder" aria-label="Show in folder" onclick={() => api.reveal(clip.path)}><FolderSearch size={16} /></button>
       <button class="icon-btn" title="Rename" aria-label="Rename" onclick={() => (app.renaming = clip)}><PenLine size={16} /></button>
       <button class="icon-btn danger" title="Delete" aria-label="Delete" onclick={() => (app.deleting = clip)}><Trash2 size={16} /></button>
@@ -623,7 +639,12 @@
     gap: 4px;
   }
 
-  .save :global(.spin) {
+  .icon-btn.on {
+    color: #ffd34d;
+  }
+
+  .save :global(.spin),
+  .acts :global(.spin) {
     animation: spin 0.9s linear infinite;
   }
 

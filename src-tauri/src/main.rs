@@ -3,7 +3,12 @@
 mod audio;
 mod clip;
 mod hotkey;
+mod export;
+mod game;
 mod layout;
+mod record;
+mod screenshot;
+mod stream;
 mod library;
 mod logging;
 mod recorder;
@@ -36,6 +41,10 @@ use settings::{Settings, SettingsStore};
 pub fn toggle_pause(app: &AppHandle) {
     let rec = app.state::<Arc<Recorder>>();
     let paused = !rec.is_paused();
+    if paused {
+        // A recording needs the capture: save what there is first.
+        record::stop(app);
+    }
     rec.set_paused(paused);
     let s = app.state::<SettingsStore>().get();
     app.state::<Arc<AudioEngine>>().apply(&s, paused);
@@ -47,7 +56,7 @@ pub fn toggle_pause_with_notice(app: &AppHandle) {
     let paused = app.state::<Arc<Recorder>>().is_paused();
     toast::show_message(
         app,
-        if paused { "Recording paused" } else { "Recording resumed" },
+        if paused { "Clipping paused" } else { "Clipping resumed" },
         if paused { "Nothing is being buffered until you resume." } else { "Glint is keeping the last moments again." },
     );
 }
@@ -116,6 +125,8 @@ struct Bootstrap {
     /// Loopback latency compensation applied to desktop audio.
     desktop_latency_ms: f64,
     dark: bool,
+    recording: record::RecordingStatus,
+    stream: stream::StreamStatus,
 }
 
 fn encoder_options(s: &Settings) -> Vec<EncoderOption> {
@@ -167,6 +178,8 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         mic_device: mic,
         desktop_latency_ms: app.state::<Arc<AudioEngine>>().desktop.latency_ms(),
         dark: window::resolved_dark(&app),
+        recording: app.state::<record::Recording>().status(),
+        stream: app.state::<stream::Streaming>().status(),
     })
 }
 
@@ -325,6 +338,50 @@ async fn toggle_recording(app: AppHandle) -> Result<bool, String> {
     .map_err(|e| e.to_string())
 }
 
+/// Starts or stops a plain recording.
+#[tauri::command]
+fn record_toggle(app: AppHandle) -> Result<record::RecordingStatus, String> {
+    let st = app.state::<record::Recording>();
+    if st.is_active() {
+        record::stop(&app);
+    } else {
+        record::start(&app)?;
+    }
+    Ok(st.status())
+}
+
+#[tauri::command]
+fn recording_status(st: State<'_, record::Recording>) -> record::RecordingStatus {
+    st.status()
+}
+
+/// Goes live or ends the stream.
+#[tauri::command]
+fn stream_toggle(app: AppHandle) -> Result<stream::StreamStatus, String> {
+    let st = app.state::<stream::Streaming>();
+    if st.is_on() {
+        stream::stop(&app);
+    } else {
+        stream::start(&app)?;
+    }
+    Ok(st.status())
+}
+
+#[tauri::command]
+fn stream_status(st: State<'_, stream::Streaming>) -> stream::StreamStatus {
+    st.status()
+}
+
+/// Saves (or with an empty string, removes) the stream key. It's encrypted
+/// for this Windows user and never read back by the UI.
+#[tauri::command]
+fn set_stream_key(app: AppHandle, key: String) -> Result<stream::StreamStatus, String> {
+    stream::save_key(&key)?;
+    let st = app.state::<stream::Streaming>().status();
+    let _ = app.emit("stream", &st);
+    Ok(st)
+}
+
 #[tauri::command]
 fn redetect_encoders(rec: State<'_, Arc<Recorder>>) {
     rec.redetect();
@@ -389,6 +446,32 @@ fn copy_clip(app: AppHandle, path: String) -> Result<(), String> {
     util::copy_file_to_clipboard(owner, &p)?;
     log::info!("copied {} to the clipboard", p.display());
     Ok(())
+}
+
+/// Makes a copy small enough for Discord's upload limit (re-encodes, on
+/// request only) and puts it on the clipboard.
+#[tauri::command]
+async fn shrink_clip(app: AppHandle, path: String) -> Result<ClipInfo, String> {
+    let p = ensure_clip(&app, &path)?;
+    let a2 = app.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || export::shrink(&a2, &p, export::DISCORD_BYTES))
+        .await
+        .map_err(|e| e.to_string())??;
+    let _ = app.emit("clips-changed", ());
+    Ok(r)
+}
+
+#[tauri::command]
+fn set_favorite(app: AppHandle, path: String, on: bool) -> Result<ClipInfo, String> {
+    let p = ensure_clip(&app, &path)?;
+    let lib = app.state::<Library>();
+    lib.set_favorite(&p, on);
+    lib.info(&p).ok_or_else(|| "Clip is unreadable".into())
+}
+
+#[tauri::command]
+fn take_screenshot(app: AppHandle) {
+    screenshot::request(&app);
 }
 
 #[tauri::command]
@@ -493,6 +576,15 @@ fn sync_autostart(app: &AppHandle, enabled: bool) {
 
 fn shutdown(app: &AppHandle) {
     log::info!("shutting down");
+    stream::stop(app);
+    if app.try_state::<record::Recording>().map(|r| r.is_active()).unwrap_or(false) {
+        // Save the recording before the buffer goes away (up to ~20 s).
+        record::stop(app);
+        let t = std::time::Instant::now();
+        while app.state::<record::Recording>().status().finishing && t.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     if let Some(rec) = app.try_state::<Arc<Recorder>>() {
         rec.shutdown();
     }
@@ -550,6 +642,8 @@ fn main() {
         .manage(Library::new())
         .manage(layout::ScreenPreview::default())
         .manage(clip::Saver::new())
+        .manage(record::Recording::default())
+        .manage(stream::Streaming::default())
         .setup(move |app| {
             // `--quit` with no Glint running: nothing to quit, so don't start one.
             if std::env::args().any(|a| a == "--quit") {
@@ -637,6 +731,11 @@ fn main() {
             update_settings,
             save_clip,
             toggle_recording,
+            record_toggle,
+            recording_status,
+            stream_toggle,
+            stream_status,
+            set_stream_key,
             redetect_encoders,
             list_clips,
             clip_thumb,
@@ -645,6 +744,9 @@ fn main() {
             open_clip,
             reveal_clip,
             copy_clip,
+            shrink_clip,
+            set_favorite,
+            take_screenshot,
             open_folder,
             rename_clip,
             delete_clip,

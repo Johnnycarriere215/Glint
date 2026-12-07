@@ -119,11 +119,73 @@ the tray.
    `-c copy` (no video re-encode) and sets the exact start with an MP4 edit list.
 3. Audio for the same QPC range is cut from the rings and encoded to AAC: track 1 mixed
    (default), track 2 desktop, track 3 microphone (one track if only one source is on).
-4. Written as `Glint <date> <time>.mp4` (`(2)`, `(3)` … if taken) in the output folder with
+4. Written as `<game> <date> <time>.mp4` (`(2)`, `(3)` … if taken) in the output folder with
    `faststart`; the toast shows a thumbnail; `clip-saved` goes to the UI.
+
+### Game names (`game.rs`)
+
+At the key press the save thread asks which window is in front (`GetForegroundWindow` → process
+→ exe path) and names it: the install folder for Steam/Epic/GOG/Xbox/Riot games (their exes are
+often `…-Win64-Shipping.exe`), else the exe's ProductName/FileDescription, else a cleaned exe
+name. The desktop, taskbar, Explorer and Glint give no name (the `{game}` token becomes
+"Glint"). The name goes into the file as the MP4 metadata key `glint_game`
+(`-movflags use_metadata_tags`), which `library::parse_mp4` reads back from `moov/meta` (keys +
+ilst), so renames don't lose it and trims copy it. The library lists any MP4 in the output folder
+whose video track is named "Glint Video", since clips no longer start with "Glint".
+
+## Recordings (`record.rs`)
+
+A recording doesn't start a second capture. It **holds** the replay buffer's segments from its
+start (`Recorder::hold`: `trim` keeps everything after that instant, and deliberate restarts keep
+their segments too) and spills the audio rings to PCM files every 250 ms, sample-exact against a
+start 3 s before the recording (the rings only cover clip length + 6 s). Stop joins the held
+segments exactly like a clip save (`clip::save_args`, with `-ss` on the PCM inputs to line them up)
+and names the file like a clip.
+
+**720p after a minute** (`recordDownscale`, when the display is taller than 720): from the
+one-minute mark, finished segments are re-encoded to 720p in ~10 s batches (`-copyts`,
+`-fps_mode passthrough`, the current encoder on the download path, falling back to software
+decode and x264). The chunks keep their timestamps, so one session's chunks byte-concatenate into
+the same timeline the originals had, and the save is still a stream copy. After each batch the
+hold moves forward, so the full-size originals age out and disk use stays small. On stop only the
+last few seconds need converting. If conversion fails, the recording keeps full resolution.
+
+Pausing clipping stops (and saves) a running recording; quitting waits up to 20 s for it.
+
+## Streaming (`stream.rs`)
+
+The only network use in Glint, and only between Go live and End stream. A separate FFmpeg, so a
+slow connection can't stall the replay buffer and clips keep working:
+
+```
+ddagrab → hwdownload → (webcam overlay, frames from Webcam::feed on stdin) → scale → CBR encoder ┐
+audio rings → mixed s16le → named pipe \\.\pipe\glint-stream-… ──────────────────────────────┴→ FLV → rtmp(s)://server/key
+```
+
+- Audio sync uses the buffer's trick: `print(T)` on each frame gives the QPC instant of video time 0
+  (`anchor`), and audio sample *n* is read from the rings at anchor + 25 ms priming + *n*/48 kHz.
+- Encoder settings are what services expect: CBR at the chosen bitrate, keyframe every 2 s, AAC
+  160 kbps. Resolution (720/900/1080, never above the display) and 30/60 fps are settings.
+- `-progress pipe:1` gives bitrate and dropped frames for the UI (`stream` event). A dropped
+  connection reconnects up to 5 times with backoff; one that never connected stops with a message
+  (usually a wrong key).
+- The key is encrypted with DPAPI for the current Windows user in `%APPDATA%\Glint\stream.key`.
+  It's never in settings.json, never sent to the UI and never logged.
 
 Trims (`trim_clip`) stream-copy when the start lands on a keyframe (muting a track just leaves it out);
 otherwise they re-encode for a frame-exact start. They always write a new file.
+
+## Sharing extras
+
+- **Shrink for Discord** (`export.rs`) re-encodes a copy, `<name> (Discord).mp4`, under 10 MB.
+  The bitrate comes from the size budget and the duration; height (1080/720/540/360) and frame
+  rate (30 below ~1.8 Mbps) step down when the budget is small. A result over the limit is redone
+  at a lower bitrate, up to three rounds. The copy goes on the clipboard.
+- **Screenshots** (`screenshot.rs`) are one `ddagrab` frame written as PNG, named like a clip.
+- **Copy new clips** puts each saved clip or screenshot on the clipboard (CF_HDROP).
+- **Keep going after the key** (`clipAfter`, 0/5/10/15 s): the save waits that long and ends the
+  clip that much after the press, so the moment is in the middle rather than at the end.
+- **Favourites** are paths in `favorites.json`, carried over on rename and dropped on delete.
 
 ## Windows and frontend
 
@@ -154,7 +216,8 @@ Quit stops the recorder, the camera and audio, and empties the buffer folder.
 | Path | What |
 |---|---|
 | `%LOCALAPPDATA%\Programs\Glint` | app (installer, per user) |
-| `%APPDATA%\Glint\settings.json`, `library.json` | settings, renamed/created clip list |
+| `%APPDATA%\Glint\settings.json`, `library.json`, `favorites.json` | settings, renamed/created clip list, starred clips |
+| `%APPDATA%\Glint\stream.key` | the stream key, DPAPI-encrypted |
 | `%LOCALAPPDATA%\Glint\buffer` | the rolling segments |
 | `%LOCALAPPDATA%\Glint\thumbs`, `logs`, `webview` | thumbnail cache, logs (≤ ~5 MB), WebView2 data |
 | Downloads (or the chosen folder) | clips |

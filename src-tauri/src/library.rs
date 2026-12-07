@@ -27,7 +27,15 @@ pub struct Mp4Info {
     pub keyframes: Vec<f64>,
     /// Audio track names in file order (e.g. Mixed, Desktop, Microphone).
     pub audio_tracks: Vec<String>,
+    /// The game the clip was made in (metadata key [`GAME_KEY`]).
+    pub game: Option<String>,
+    /// Written by Glint (its video track is named "Glint Video").
+    #[serde(skip)]
+    pub glint: bool,
 }
+
+/// MP4 metadata key holding the game name (written with `use_metadata_tags`).
+pub const GAME_KEY: &str = "glint_game";
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -43,9 +51,14 @@ pub struct ClipInfo {
     pub fps: f64,
     pub audio_tracks: Vec<String>,
     pub thumb: Option<String>,
+    pub game: Option<String>,
+    /// Starred in the library.
+    pub favorite: bool,
 }
 
 pub struct Library {
+    /// Starred clips (lowercased paths), kept in `favorites.json`.
+    favorites: Mutex<Vec<String>>,
     index_path: PathBuf,
     index: Mutex<Vec<String>>,
     cache: Mutex<HashMap<String, (u64, i64, Mp4Info)>>,
@@ -60,7 +73,12 @@ impl Library {
             .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
             .unwrap_or_default();
         let _ = std::fs::create_dir_all(util::thumbs_dir());
+        let favorites = std::fs::read_to_string(util::roaming_dir().join("favorites.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+            .unwrap_or_default();
         Library {
+            favorites: Mutex::new(favorites),
             index_path,
             index: Mutex::new(index),
             cache: Mutex::new(HashMap::new()),
@@ -71,6 +89,29 @@ impl Library {
     fn save_index(&self, idx: &[String]) {
         if let Ok(j) = serde_json::to_string(idx) {
             let _ = std::fs::write(&self.index_path, j);
+        }
+    }
+
+    fn fav_key(path: &Path) -> String {
+        path.to_string_lossy().replace('/', "\\").to_lowercase()
+    }
+
+    pub fn is_favorite(&self, path: &Path) -> bool {
+        self.favorites.lock().contains(&Self::fav_key(path))
+    }
+
+    /// Stars or unstars a clip.
+    pub fn set_favorite(&self, path: &Path, on: bool) {
+        let key = Self::fav_key(path);
+        let mut f = self.favorites.lock();
+        f.retain(|x| *x != key);
+        if on {
+            f.push(key);
+        }
+        // Forget starred files that are gone.
+        f.retain(|x| Path::new(x).exists());
+        if let Ok(j) = serde_json::to_string(&*f) {
+            let _ = std::fs::write(util::roaming_dir().join("favorites.json"), j);
         }
     }
 
@@ -107,7 +148,12 @@ impl Library {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 let lower = name.to_lowercase();
-                if lower.starts_with("glint ") && lower.ends_with(".mp4") {
+                if !lower.ends_with(".mp4") || lower.starts_with('.') {
+                    continue;
+                }
+                // Clips are named after the game now, so other videos in the
+                // folder are told apart by Glint's own track name.
+                if lower.starts_with("glint ") || self.is_glint_file(&e.path()) {
                     paths.push(e.path());
                 }
             }
@@ -121,6 +167,24 @@ impl Library {
         paths.iter().filter_map(|p| self.info(p)).collect()
     }
 
+    /// True if Glint wrote this MP4 (cached with the rest of its metadata).
+    fn is_glint_file(&self, path: &Path) -> bool {
+        self.mp4(path).map(|m| m.glint).unwrap_or(false)
+    }
+
+    /// Parsed metadata (without keyframes), cached by size and mtime.
+    fn mp4(&self, path: &Path) -> Option<Mp4Info> {
+        let (size, modified) = stat(path).ok()?;
+        let key = path.to_string_lossy().to_lowercase();
+        if let Some(c) = self.cache.lock().get(&key).filter(|c| c.0 == size && c.1 == modified) {
+            return Some(c.2.clone());
+        }
+        let mut light = parse_mp4(path).unwrap_or_default();
+        light.keyframes.clear();
+        self.cache.lock().insert(key, (size, modified, light.clone()));
+        Some(light)
+    }
+
     pub fn info(&self, path: &Path) -> Option<ClipInfo> {
         let meta = std::fs::metadata(path).ok()?;
         let size = meta.len();
@@ -130,18 +194,7 @@ impl Library {
             .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        let key = path.to_string_lossy().to_lowercase();
-        let cached = self.cache.lock().get(&key).filter(|c| c.0 == size && c.1 == modified).map(|c| c.2.clone());
-        let mp4 = match cached {
-            Some(m) => m,
-            None => {
-                let m = parse_mp4(path).unwrap_or_default();
-                let mut light = m.clone();
-                light.keyframes.clear();
-                self.cache.lock().insert(key, (size, modified, light.clone()));
-                light
-            }
-        };
+        let mp4 = self.mp4(path).unwrap_or_default();
         let thumb = thumb_path(path, size, modified);
         Some(ClipInfo {
             path: path.to_string_lossy().to_string(),
@@ -153,6 +206,8 @@ impl Library {
             height: mp4.height,
             fps: mp4.fps,
             audio_tracks: mp4.audio_tracks,
+            game: mp4.game,
+            favorite: self.is_favorite(path),
             thumb: thumb.exists().then(|| thumb.to_string_lossy().to_string()),
         })
     }
@@ -255,6 +310,10 @@ impl Library {
         std::fs::rename(path, &target).map_err(|e| format!("Couldn't rename: {e}"))?;
         self.forget(path);
         self.remember(&target);
+        if self.is_favorite(path) {
+            self.set_favorite(&target, true);
+            self.set_favorite(path, false);
+        }
         if let (Some((s, m)), Ok((s2, m2))) = (old, stat(&target)) {
             let _ = std::fs::rename(thumb_path(path, s, m), thumb_path(&target, s2, m2));
         }
@@ -266,6 +325,7 @@ impl Library {
         let st = stat(path).ok();
         trash::delete(path).map_err(|e| format!("Couldn't move to Recycle Bin: {e}"))?;
         self.forget(path);
+        self.set_favorite(path, false);
         if let Some((s, m)) = st {
             let t = thumb_path(path, s, m);
             let _ = std::fs::remove_file(&t);
@@ -397,6 +457,14 @@ pub fn parse_mp4(path: &Path) -> Option<Mp4Info> {
                     tracks.push(t);
                 }
             }
+            b"meta" => info.game = info.game.or_else(|| meta_value(body, GAME_KEY)),
+            b"udta" => {
+                for (uty, ub) in boxes(body) {
+                    if &uty == b"meta" {
+                        info.game = info.game.or_else(|| meta_value(ub, GAME_KEY));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -404,6 +472,7 @@ pub fn parse_mp4(path: &Path) -> Option<Mp4Info> {
     for t in &tracks {
         match &t.handler {
             b"vide" if info.width == 0 => {
+                info.glint = t.name == "Glint Video";
                 info.width = t.width;
                 info.height = t.height;
                 let edited = t.edit_duration.map(|d| d as f64 / movie_ts.max(1) as f64);
@@ -450,6 +519,55 @@ pub fn parse_mp4(path: &Path) -> Option<Mp4Info> {
         }
     }
     Some(info)
+}
+
+/// Reads `key` from a QuickTime-style `meta` box (hdlr "mdta" + keys + ilst),
+/// as FFmpeg writes it with `-movflags use_metadata_tags`.
+fn meta_value(meta: &[u8], key: &str) -> Option<String> {
+    // `meta` is a full box in MP4 (4 bytes of version/flags) but not in QuickTime.
+    let children = {
+        let full = if meta.len() > 4 { boxes(&meta[4..]) } else { Vec::new() };
+        if full.iter().any(|(t, _)| t == b"keys" || t == b"ilst") {
+            full
+        } else {
+            boxes(meta)
+        }
+    };
+    let keys = children.iter().find(|(t, _)| t == b"keys")?.1;
+    let ilst = children.iter().find(|(t, _)| t == b"ilst")?.1;
+    if keys.len() < 8 {
+        return None;
+    }
+    let n = be32(keys, 4) as usize;
+    let mut o = 8usize;
+    let mut index = None;
+    for i in 0..n {
+        if o + 8 > keys.len() {
+            break;
+        }
+        let size = be32(keys, o) as usize;
+        if size < 8 || o + size > keys.len() {
+            break;
+        }
+        if &keys[o + 8..o + size] == key.as_bytes() {
+            index = Some(i as u32 + 1);
+            break;
+        }
+        o += size;
+    }
+    let index = index?;
+    for (ty, item) in boxes(ilst) {
+        if u32::from_be_bytes(ty) != index {
+            continue;
+        }
+        for (dty, data) in boxes(item) {
+            if &dty == b"data" && data.len() > 8 {
+                let v = String::from_utf8_lossy(&data[8..]).trim().to_string();
+                return (!v.is_empty()).then_some(v);
+            }
+        }
+    }
+    None
 }
 
 fn parse_trak(trak: &[u8]) -> Option<Track> {

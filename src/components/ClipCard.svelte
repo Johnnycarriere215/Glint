@@ -3,6 +3,7 @@
   import { api, fileUrl, type ClipInfo } from "../lib/api";
   import { duration, size, when } from "../lib/format";
   import Film from "@lucide/svelte/icons/film";
+  import Star from "@lucide/svelte/icons/star";
 
   let {
     clip,
@@ -116,6 +117,9 @@
       <div class="scrubbar"><span style:width="{progress * 100}%"></span></div>
     {/if}
     <span class="badge num">{duration(clip.duration)}</span>
+    {#if clip.favorite}
+      <span class="fav" title="Favourite"><Star size={12} fill="currentColor" /></span>
+    {/if}
   </div>
   <div class="meta">
     <span class="name">{clip.name.replace(/\.mp4$/i, "")}</span>
@@ -224,6 +228,19 @@
     background: rgba(0, 0, 0, 0.62);
     backdrop-filter: blur(6px);
     transition: opacity var(--t-fast) var(--ease);
+  }
+
+  .fav {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    color: #ffd34d;
+    background: rgba(0, 0, 0, 0.62);
   }
 
   .scrubbar ~ .badge {

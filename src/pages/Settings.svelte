@@ -29,6 +29,8 @@
   import Check from "@lucide/svelte/icons/check";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Pipette from "@lucide/svelte/icons/pipette";
+  import Radio from "@lucide/svelte/icons/radio";
+  import Lock from "@lucide/svelte/icons/lock";
 
   const s = $derived(app.settings!);
 
@@ -42,10 +44,45 @@
   const NAV = [
     { id: "sources", label: "Sources" },
     { id: "recording", label: "Recording" },
+    { id: "streaming", label: "Streaming" },
     { id: "hotkeys", label: "Hotkeys" },
     { id: "output", label: "Output" },
     { id: "general", label: "General" },
   ];
+
+  // ------------------------------------------------------------ streaming
+  const SERVICES = [
+    { value: "twitch" as const, label: "Twitch" },
+    { value: "youtube" as const, label: "YouTube" },
+    { value: "custom" as const, label: "Custom" },
+  ];
+  const KEY_HELP: Record<string, string> = {
+    twitch: "Find it in your Twitch Creator Dashboard under Settings → Stream.",
+    youtube: "Find it in YouTube Studio under Create → Go live → Stream key.",
+    custom: "The key or stream name your server gave you.",
+  };
+  const live = $derived(app.stream);
+  let keyText = $state("");
+  let replacingKey = $state(false);
+  let keyBusy = $state(false);
+  async function saveKey(key: string) {
+    keyBusy = true;
+    try {
+      app.stream = await api.setStreamKey(key);
+      keyText = "";
+      replacingKey = false;
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      keyBusy = false;
+    }
+  }
+  let server = $derived(s.streamServer);
+  function commitServer() {
+    const v = server.trim();
+    if (v !== s.streamServer) set({ streamServer: v });
+  }
+  const goLive = () => api.stream().then((st) => (app.stream = st)).catch((e) => app.flash(errText(e), "error"));
 
   // ------------------------------------------------------------ recording
   const MIN_CLIP = 5;
@@ -173,6 +210,9 @@
   // ------------------------------------------------------------ hotkeys
   const ACTIONS: { value: BindAction; label: string; detail: string }[] = [
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
+    { value: "record", label: "Start / stop recording", detail: "Records until you press it again" },
+    { value: "stream", label: "Go live / end stream", detail: "Uses your Streaming settings" },
+    { value: "screenshot", label: "Take a screenshot", detail: "A PNG of your display, next to your clips" },
     { value: "pause", label: "Pause / resume recording", detail: "Stops buffering until pressed again" },
     { value: "mic", label: "Mute / unmute microphone", detail: "Turns the mic track off or on" },
     { value: "webcam", label: "Webcam on / off", detail: "Shows or hides your camera in new clips" },
@@ -230,7 +270,8 @@
     const p2 = (n: number) => String(n).padStart(2, "0");
     const date = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
     const time = `${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
-    const stem = (pattern.trim() || "Glint {date} {time}")
+    const stem = (pattern.trim() || "{game} {date} {time}")
+      .replaceAll("{game}", "Apex Legends")
       .replaceAll("{date}", date)
       .replaceAll("{time}", time)
       .replaceAll("{length}", `${s.clipLength}s`)
@@ -434,6 +475,112 @@
       </button>
       <Select label="Encoder" options={encoderOptions} value={s.encoder} onchange={(v) => set({ encoder: v })} width={220} />
     </Row>
+
+    <Row
+      label="Long recordings at 720p"
+      description="Recordings (Start recording on Home, the tray or a shortcut) that run past a minute are saved at 720p for smaller files. Shorter ones keep full quality."
+    >
+      <Toggle label="Long recordings at 720p" checked={s.recordDownscale} onchange={(v) => set({ recordDownscale: v })} />
+    </Row>
+
+    <Row
+      label="Keep going after the key"
+      description="A clip also takes in the next few seconds after you press save, for when the good part is still happening."
+    >
+      <Segmented
+        label="Keep going after the key"
+        options={[0, 5, 10, 15].map((v) => ({ value: v, label: v ? `${v}s` : "Off" }))}
+        value={s.clipAfter}
+        onchange={(v) => set({ clipAfter: v })}
+      />
+    </Row>
+  </Section>
+
+  <!-- ====================================================== Streaming -->
+  <Section id="streaming" title="Streaming" icon={Radio}>
+    <Row label="Service">
+      <Segmented label="Service" options={SERVICES} value={s.streamService} onchange={(v) => set({ streamService: v })} />
+    </Row>
+    {#if s.streamService === "custom"}
+      <Row label="Server" description="An RTMP or RTMPS address, without the key.">
+        <input
+          class="field server"
+          spellcheck="false"
+          placeholder="rtmp://server/app"
+          aria-label="Server address"
+          bind:value={server}
+          onblur={commitServer}
+          onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+        />
+      </Row>
+    {/if}
+    <Row label="Stream key" description={KEY_HELP[s.streamService]}>
+      {#if live.keySet && !replacingKey}
+        <span class="key-saved"><Lock size={13} />Saved, encrypted on this PC</span>
+        <button class="btn ghost sm" onclick={() => saveKey("")} disabled={keyBusy}>Remove</button>
+        <button class="btn sm" onclick={() => (replacingKey = true)}>Replace</button>
+      {:else}
+        <form
+          class="key-form"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (keyText.trim()) saveKey(keyText);
+          }}
+        >
+          <input
+            class="field key"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Paste your stream key"
+            aria-label="Stream key"
+            bind:value={keyText}
+          />
+          {#if replacingKey}
+            <button type="button" class="btn ghost sm" onclick={() => ((replacingKey = false), (keyText = ""))}>Cancel</button>
+          {/if}
+          <button class="btn sm" type="submit" disabled={keyBusy || !keyText.trim()}>Save</button>
+        </form>
+      {/if}
+    </Row>
+    <Row label="Resolution" description="Never above your display's. 1080p needs a fast upload.">
+      <Segmented
+        label="Resolution"
+        options={[720, 900, 1080].map((v) => ({ value: v as 720 | 900 | 1080, label: `${v}p` }))}
+        value={s.streamHeight}
+        onchange={(v) => set({ streamHeight: v })}
+      />
+    </Row>
+    <Row label="Frame rate">
+      <Segmented
+        label="Stream frame rate"
+        options={[30, 60].map((v) => ({ value: v as 30 | 60, label: `${v}` }))}
+        value={s.streamFps}
+        onchange={(v) => set({ streamFps: v })}
+      />
+    </Row>
+    <Row label="Bitrate" description="Twitch recommends up to 6000 kbps; YouTube takes more. Keep it under about 75% of your upload speed.">
+      <Segmented
+        label="Bitrate"
+        options={[3000, 4500, 6000, 8000, 12000].map((v) => ({ value: v, label: `${v / 1000}k` }))}
+        value={s.streamBitrate}
+        onchange={(v) => set({ streamBitrate: v })}
+      />
+    </Row>
+    <Row
+      label={live.state === "live" ? `Live on ${live.service}` : "Go live"}
+      description="Glint connects to the internet only while you're live, to send your stream to the service you chose. It never collects or sends anything else. Clips and recordings keep working while you stream."
+    >
+      <button
+        class="btn sm"
+        class:primary={live.state === "off" || live.state === "error"}
+        class:danger={live.state !== "off" && live.state !== "error"}
+        disabled={!live.keySet && (live.state === "off" || live.state === "error")}
+        onclick={goLive}
+      >
+        {live.state === "off" || live.state === "error" ? "Go live" : "End stream"}
+      </button>
+    </Row>
   </Section>
 
   <!-- ====================================================== Hotkeys -->
@@ -547,12 +694,15 @@
       />
       {#snippet below()}
         <div class="tokens">
-          {#each ["{date}", "{time}", "{length}"] as t (t)}
+          {#each ["{game}", "{date}", "{time}", "{length}"] as t (t)}
             <button class="chip token" onmousedown={(e) => e.preventDefault()} onclick={() => insertToken(t)}>{t}</button>
           {/each}
           <span class="caption preview">→ <span class="num">{preview}</span></span>
         </div>
-        <p class="caption faint">Clips never overwrite each other: a number is added if a name is taken.</p>
+        <p class="caption faint">
+          {"{game}"} is the game or app in front when you save, or "Glint" on the desktop. Clips never overwrite each other: a
+          number is added if a name is taken.
+        </p>
       {/snippet}
     </Row>
   </Section>
@@ -561,6 +711,9 @@
   <Section id="general" title="General" icon={Settings2}>
     <Row label="Start with Windows" description="Glint starts in the tray and records right away.">
       <Toggle label="Start with Windows" checked={s.startWithWindows} onchange={(v) => set({ startWithWindows: v })} />
+    </Row>
+    <Row label="Copy new clips" description="Each new clip and screenshot goes on the clipboard, ready to paste into a chat.">
+      <Toggle label="Copy new clips" checked={s.copyAfterSave} onchange={(v) => set({ copyAfterSave: v })} />
     </Row>
     <Row label="Save sound" description="A short tick when a clip is saved.">
       <Toggle label="Save sound" checked={s.saveSound} onchange={(v) => set({ saveSound: v })} />
@@ -762,6 +915,30 @@
     display: flex;
     align-items: center;
     gap: 12px;
+  }
+
+  .server {
+    width: 260px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .key-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .key {
+    width: 220px;
+  }
+
+  .key-saved {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-2);
+    margin-right: 4px;
   }
 
   .pattern {

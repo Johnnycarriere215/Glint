@@ -12,7 +12,7 @@
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
-  <img alt="Version 1.2.1" src="https://img.shields.io/badge/version-1.2.1-1f1f24">
+  <img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -27,21 +27,34 @@ Something great just happened in your game. With Glint running, you press **F8**
 waiting, no editing to find the good part.
 
 Glint sits quietly in your tray, uses almost none of your PC's power, and never asks you to make an
-account or upload anything. Your clips stay on your computer.
+account or upload anything. Your clips stay on your computer. When you want more, it also records
+for as long as you like and streams to Twitch or YouTube.
 
 ## What you get
 
 - **Instant clips.** Press F8 and the clip is saved in about a second, without interrupting your game.
+- **Named after your game.** Clips are named after the game you're playing ("Apex Legends
+  2026-12-06 …"), and the library filters by game.
+- **Record anything.** Start a recording and stop it whenever you like; clips keep working while you
+  record. Recordings longer than a minute are saved at 720p to keep files small.
+- **Go live.** Stream to Twitch, YouTube or any RTMP server, webcam included, while you keep
+  clipping.
 - **Your voice and your game.** Records your game audio and your microphone, kept on separate tracks
   so you can adjust either one later.
 - **Your face, if you want it.** Add your webcam to your clips, and drag it wherever you want it
   in a live preview of your display, OBS style: any size, rounded, square or round.
 - **Light on your PC.** Uses your graphics card to record, so your frame rate stays where it was.
 - **Clips at your fingertips.** Browse, play, trim and rename your clips in a built-in library.
-  Trimming never touches the original. Copy a clip and paste it straight into Discord.
-- **Your keys, your way.** Change the clip key, or add more: save a shorter clip, pause, mute your
-  mic, turn the webcam on or off.
-- **Private by design.** No account, no cloud, no tracking. Glint never connects to the internet.
+  Trimming never touches the original. Star your favourites so they're easy to find.
+- **Made for sharing.** Copy a clip and paste it straight into Discord, or let Glint make a copy
+  under Discord's 10 MB limit in a few seconds. New clips can go on the clipboard by themselves.
+- **Catch the whole moment.** A clip can keep recording for a few seconds after you press the key,
+  for when the good part is still happening. A screenshot key saves a PNG next to your clips.
+- **Your keys, your way.** Change the clip key, or add more: save a shorter clip, start a recording,
+  go live, take a screenshot, pause, mute your mic, turn the webcam on or off.
+- **Private by design.** No account, no cloud, no tracking, no data collection. Glint never
+  connects to the internet, unless you go live: then it sends your stream to the service you
+  chose, and nothing else.
 
 ## A look around
 
@@ -82,6 +95,10 @@ Windows Media Player, VLC, Discord, phones. You can choose another folder in Set
 
 **Can I share clips?** Clips are regular video files, so drag them into Discord, a chat or any upload
 site you like.
+
+**How do I stream?** In Settings → Streaming, pick Twitch, YouTube or a custom server and paste your
+stream key (it's stored encrypted on your PC). Then press **Go live** on Home, in the tray or with a
+shortcut.
 
 **How do I close it?** Closing the window keeps Glint running in the tray so F8 keeps working.
 To exit completely, right-click the tray icon and choose **Quit**.
