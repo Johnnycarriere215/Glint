@@ -195,6 +195,22 @@ otherwise they re-encode for a frame-exact start. They always write a new file.
   made for the clip. **Save frame** (`export::frame`) writes the frame at the playhead as a PNG.
   Both go next to the clip and on the clipboard, and aren't listed in the Library.
 
+## Gaming extras
+
+- **Play time** (`playtime.rs`): a thread wakes every 5 s, asks `game::foreground_game()` what's in
+  front (a library-folder exe, or a window that fills its display and isn't in `NOT_GAMES`; names
+  cached per exe) and adds 5 s to it. Totals and the last 60 days per game are in `playtime.json`,
+  written every minute (temp file + rename) and on quit. It emits `playing` ({game, waiting}) when
+  that changes. Nothing is sent anywhere.
+- **Clip only while playing** (`onlyInGames`): the same loop pauses the buffer after 30 s with no
+  game in front and resumes it when one is. It never undoes a pause the user made (resuming by
+  hand hands control back), and never pauses during a recording or stream.
+- **Crosshair** (`crosshair.rs`): a native layered window on its own thread (WS_EX_LAYERED |
+  TRANSPARENT | TOPMOST | TOOLWINDOW | NOACTIVATE), drawn once with `UpdateLayeredWindow` from a
+  premultiplied BGRA bitmap and centred on the recorded monitor. `WDA_EXCLUDEFROMCAPTURE` keeps it
+  out of ddagrab, so it never reaches clips, screenshots or streams. A 2 s timer re-asserts topmost.
+  Changing its settings closes and redraws it. Games in exclusive full screen cover it.
+
 ## Windows and frontend
 
 | Window | Entry | Notes |
@@ -224,7 +240,7 @@ Quit stops the recorder, the camera and audio, and empties the buffer folder.
 | Path | What |
 |---|---|
 | `%LOCALAPPDATA%\Programs\Glint` | app (installer, per user) |
-| `%APPDATA%\Glint\settings.json`, `library.json`, `favorites.json` | settings, renamed/created clip list, starred clips |
+| `%APPDATA%\Glint\settings.json`, `library.json`, `favorites.json`, `playtime.json` | settings, renamed/created clip list, starred clips, play time per game |
 | `%APPDATA%\Glint\stream.key` | the stream key, DPAPI-encrypted |
 | `%LOCALAPPDATA%\Glint\buffer` | the rolling segments |
 | `%LOCALAPPDATA%\Glint\thumbs`, `logs`, `webview` | thumbnail cache, logs (≤ ~5 MB), WebView2 data |

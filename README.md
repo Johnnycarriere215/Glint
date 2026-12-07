@@ -12,7 +12,7 @@
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
-  <img alt="Version 1.4.0" src="https://img.shields.io/badge/version-1.4.0-1f1f24">
+  <img alt="Version 1.5.0" src="https://img.shields.io/badge/version-1.5.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -57,8 +57,15 @@ for as long as you like and streams to Twitch or YouTube.
   full-size picture. Both land next to your clips and on your clipboard.
 - **Catch the whole moment.** A clip can keep recording for a few seconds after you press the key,
   for when the good part is still happening. A screenshot key saves a PNG next to your clips.
+- **See how much you play.** The Games page counts the time you spend in each game: today, this
+  week and all time, with a jump to that game's clips. It's counted and kept on your PC.
+- **Clip only while playing.** Turn it on and Glint pauses clipping when no game is in front, then
+  picks up again the moment you start one, so it isn't recording your desktop all day.
+- **A crosshair, if your game lacks one.** Pick a cross, a dot, a circle or a T, its colour, size,
+  thickness and gap, and Glint draws it in the middle of your screen. It never shows up in your
+  clips, screenshots or streams.
 - **Your keys, your way.** Change the clip key, or add more: save a shorter clip, start a recording,
-  go live, take a screenshot, pause, mute your mic, turn the webcam on or off.
+  go live, take a screenshot, pause, mute your mic, turn the webcam or the crosshair on or off.
 - **Private by design.** No account, no cloud, no tracking, no data collection. Glint never
   connects to the internet, unless you go live: then it sends your stream to the service you
   chose, and nothing else.
@@ -107,6 +114,15 @@ under 10 MB. Want a GIF? Set In and Out in the player (15 seconds or less) and p
 **How do I stream?** In Settings → Streaming, pick Twitch, YouTube or a custom server and paste your
 stream key (it's stored encrypted on your PC). Then press **Go live** on Home, in the tray or with a
 shortcut.
+
+**How does Glint know I'm playing?** Every few seconds it checks what's in front: something
+installed by Steam, Epic, GOG, Xbox or Riot, or anything else that fills the whole
+screen and isn't a browser or video player. Nothing is sent anywhere; play time stays in Glint's
+folder on your PC, and you can reset any game on the Games page.
+
+**Why can't I see the crosshair in my game?** It's drawn over borderless and windowed games. A game
+in exclusive full screen covers it; switch the game to borderless (often called "windowed full
+screen") in its video settings.
 
 **How do I close it?** Closing the window keeps Glint running in the tray so F8 keeps working.
 To exit completely, right-click the tray icon and choose **Quit**.

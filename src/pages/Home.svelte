@@ -52,7 +52,9 @@
     recState === "recording"
       ? `Recording · last ${len}s`
       : recState === "paused"
-        ? "Paused"
+        ? app.gaming.waiting
+          ? "Waiting for a game"
+          : "Paused"
         : recState === "error"
           ? "Recording stopped"
           : st?.detecting
@@ -144,6 +146,10 @@
 
       {#if recState === "error"}
         <p class="desc">{st?.error ?? "The recorder stopped unexpectedly."}</p>
+      {:else if recState === "paused" && app.gaming.waiting}
+        <p class="desc">
+          "Clip only while playing" is on. Glint starts keeping the last {len} seconds as soon as a game is in front.
+        </p>
       {:else if recState === "paused"}
         <p class="desc">Nothing is being recorded. Resume to keep the last {len} seconds ready to save.</p>
       {:else}

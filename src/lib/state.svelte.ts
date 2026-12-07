@@ -12,6 +12,7 @@ import {
   type RecStatus,
   type RecordingStatus,
   type StreamStatus,
+  type PlayingStatus,
   type Route,
   type Settings,
 } from "./api";
@@ -24,6 +25,10 @@ class AppState {
   settings = $state<Settings | null>(null);
   status = $state<RecStatus | null>(null);
   recording = $state<RecordingStatus>({ active: false, elapsed: 0, downscaled: false, finishing: false });
+  /** The game in front, and whether clipping waits for one. */
+  gaming = $state<PlayingStatus>({ game: null, waiting: false });
+  /** The Library opens filtered to this game (set by the Games page). */
+  libraryGame = $state<string | null>(null);
   stream = $state<StreamStatus>({ state: "off", elapsed: 0, kbps: 0, dropped: 0, error: null, service: "", keySet: false });
   hotkey = $state<HotkeyStatus>({ accelerator: "F8", ok: true, error: null, binds: [] });
   monitors = $state<MonitorInfo[]>([]);
@@ -66,6 +71,7 @@ class AppState {
     this.status = b.status;
     this.recording = b.recording;
     this.stream = b.stream;
+    this.gaming = b.playing;
     this.hotkey = b.hotkey;
     this.monitors = b.monitors;
     this.mics = b.mics;
@@ -81,6 +87,7 @@ class AppState {
     on("status", (s) => (this.status = s));
     on("recording", (r) => (this.recording = r));
     on("stream", (s) => (this.stream = s));
+    on("playing", (p) => (this.gaming = p));
     on("hotkey", (h) => (this.hotkey = h));
     on("settings", (s) => {
       this.settings = s;
@@ -121,6 +128,7 @@ class AppState {
       this.status = st;
       this.recording = b.recording;
       this.stream = b.stream;
+      this.gaming = b.playing;
       this.settings = b.settings;
       this.hotkey = b.hotkey;
       applyAccent(b.settings.accent);

@@ -37,7 +37,9 @@
   const ALL = "";
   // Not a possible game name: the "Favourites" choice in the same menu.
   const FAV = "fav";
-  let game = $state(ALL);
+  // Opened from the Games page: start filtered to that game.
+  let game = $state(app.libraryGame ?? ALL);
+  app.libraryGame = null;
   const favCount = $derived(app.clips.filter((c) => c.favorite).length);
   const games = $derived.by(() => {
     const n = new Map<string, number>();

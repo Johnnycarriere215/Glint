@@ -45,8 +45,10 @@ pub struct Keybind {
     pub seconds: u32,
 }
 
-pub const BIND_ACTIONS: [&str; 9] =
-    ["save", "record", "stream", "screenshot", "pause", "mic", "webcam", "show", "library"];
+pub const BIND_ACTIONS: [&str; 10] =
+    ["save", "record", "stream", "screenshot", "pause", "mic", "webcam", "crosshair", "show", "library"];
+/// Crosshair shapes the overlay can draw.
+pub const CROSSHAIR_STYLES: [&str; 5] = ["cross", "crossdot", "dot", "circle", "t"];
 /// Seconds a save keeps recording after the key ("clip the next few seconds too").
 pub const CLIP_AFTER_OPTIONS: [u32; 4] = [0, 5, 10, 15];
 const MAX_BINDS: usize = 16;
@@ -102,6 +104,20 @@ pub struct Settings {
     pub clip_after: u32,
     /// Recordings that run past a minute are saved at 720p (smaller files).
     pub record_downscale: bool,
+    /// Keep clips only while a game is in front; pause the buffer otherwise.
+    pub only_in_games: bool,
+    // Crosshair overlay (drawn on the recorded display, never in clips)
+    pub crosshair: bool,
+    /// One of [`CROSSHAIR_STYLES`].
+    pub crosshair_style: String,
+    pub crosshair_color: String,
+    /// Arm length in pixels (or the dot / circle radius).
+    pub crosshair_size: u32,
+    pub crosshair_thickness: u32,
+    /// Space between the centre and each arm.
+    pub crosshair_gap: u32,
+    /// A thin dark outline so it shows on any background.
+    pub crosshair_outline: bool,
     // Streaming
     /// "twitch" | "youtube" | "custom"
     pub stream_service: String,
@@ -160,6 +176,14 @@ impl Default for Settings {
             copy_after_save: false,
             clip_after: 0,
             record_downscale: true,
+            only_in_games: false,
+            crosshair: false,
+            crosshair_style: "cross".into(),
+            crosshair_color: "#00FF66".into(),
+            crosshair_size: 8,
+            crosshair_thickness: 2,
+            crosshair_gap: 4,
+            crosshair_outline: true,
             stream_service: "twitch".into(),
             stream_server: String::new(),
             stream_height: 1080,
@@ -266,6 +290,15 @@ impl Settings {
         if !CLIP_AFTER_OPTIONS.contains(&self.clip_after) {
             self.clip_after = 0;
         }
+        if !CROSSHAIR_STYLES.contains(&self.crosshair_style.as_str()) {
+            self.crosshair_style = d.crosshair_style.clone();
+        }
+        if !is_hex_color(&self.crosshair_color) {
+            self.crosshair_color = d.crosshair_color.clone();
+        }
+        self.crosshair_size = self.crosshair_size.clamp(1, 40);
+        self.crosshair_thickness = self.crosshair_thickness.clamp(1, 8);
+        self.crosshair_gap = self.crosshair_gap.clamp(0, 20);
         if !matches!(self.theme.as_str(), "system" | "dark" | "light") {
             self.theme = d.theme.clone();
         }

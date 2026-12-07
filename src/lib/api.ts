@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Quality = "performance" | "balanced" | "quality";
 export type RecState = "starting" | "recording" | "paused" | "error";
-export type Route = "home" | "library" | "settings";
+export type Route = "home" | "library" | "games" | "settings";
 
 export type WebcamShape = "rounded" | "square" | "circle";
 
@@ -29,7 +29,8 @@ export interface CameraInfo {
   name: string;
 }
 
-export type BindAction = "save" | "record" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "show" | "library";
+export type BindAction = "save" | "record" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "crosshair" | "show" | "library";
+export type CrosshairStyle = "cross" | "crossdot" | "dot" | "circle" | "t";
 
 export type StreamService = "twitch" | "youtube" | "custom";
 
@@ -98,6 +99,15 @@ export interface Settings {
   clipAfter: number;
   /** Recordings that run past a minute are saved at 720p. */
   recordDownscale: boolean;
+  /** Keep clips only while a game is in front. */
+  onlyInGames: boolean;
+  crosshair: boolean;
+  crosshairStyle: CrosshairStyle;
+  crosshairColor: string;
+  crosshairSize: number;
+  crosshairThickness: number;
+  crosshairGap: number;
+  crosshairOutline: boolean;
   streamService: StreamService;
   /** Server URL for "custom". */
   streamServer: string;
@@ -191,6 +201,23 @@ export interface Mp4Info {
   audioTracks: string[];
 }
 
+/** What the play-time tracker sees. */
+export interface PlayingStatus {
+  game: string | null;
+  /** Clipping is paused until a game is in front. */
+  waiting: boolean;
+}
+
+/** One game's play time, in seconds. */
+export interface GameStat {
+  name: string;
+  total: number;
+  week: number;
+  today: number;
+  /** Last played, ms since 1970. */
+  last: number;
+}
+
 export interface Bootstrap {
   version: string;
   isWin11: boolean;
@@ -209,6 +236,7 @@ export interface Bootstrap {
   dark: boolean;
   recording: RecordingStatus;
   stream: StreamStatus;
+  playing: PlayingStatus;
 }
 
 export interface Devices {
@@ -287,6 +315,8 @@ export const api = {
   /** The frame at `t` seconds as a PNG next to the clip (on the clipboard too); returns its path. */
   frame: (path: string, t: number) => invoke<string>("save_frame", { path, t }),
   /** Free and total bytes on the clips folder's drive. */
+  playStats: () => invoke<GameStat[]>("play_stats"),
+  forgetGame: (name: string) => invoke<GameStat[]>("forget_game", { name }),
   diskSpace: () => invoke<{ free: number; total: number } | null>("disk_space"),
   openFolder: () => invoke<void>("open_folder"),
   /** A copy under Discord's 10 MB limit (re-encoded), also put on the clipboard. */
@@ -323,6 +353,7 @@ export interface EventMap {
   "toast-thumb": { id: number; thumb: string };
   recording: RecordingStatus;
   stream: StreamStatus;
+  playing: PlayingStatus;
 }
 
 /** Subscribes to a backend event; returns an unsubscribe function. */

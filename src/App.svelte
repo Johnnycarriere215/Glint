@@ -8,6 +8,7 @@
   import Home from "./pages/Home.svelte";
   import Library from "./pages/Library.svelte";
   import Settings from "./pages/Settings.svelte";
+  import Games from "./pages/Games.svelte";
   import Player from "./pages/Player.svelte";
   import ClipActions from "./components/ClipActions.svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
@@ -34,6 +35,8 @@
             <Home />
           {:else if app.route === "library"}
             <Library />
+          {:else if app.route === "games"}
+            <Games />
           {:else}
             <Settings />
           {/if}

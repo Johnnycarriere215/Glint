@@ -2,6 +2,7 @@
 
 mod audio;
 mod clip;
+mod crosshair;
 mod hotkey;
 mod export;
 mod game;
@@ -11,6 +12,7 @@ mod screenshot;
 mod stream;
 mod library;
 mod logging;
+mod playtime;
 mod recorder;
 mod settings;
 mod sound;
@@ -37,6 +39,13 @@ use recorder::{RecStatus, Recorder};
 use settings::{Settings, SettingsStore};
 
 // ------------------------------------------------------------------ app-level actions
+
+/// Pauses or resumes clipping, if it isn't already that way.
+pub fn set_paused(app: &AppHandle, paused: bool) {
+    if app.state::<Arc<Recorder>>().is_paused() != paused {
+        toggle_pause(app);
+    }
+}
 
 pub fn toggle_pause(app: &AppHandle) {
     let rec = app.state::<Arc<Recorder>>();
@@ -127,6 +136,7 @@ struct Bootstrap {
     dark: bool,
     recording: record::RecordingStatus,
     stream: stream::StreamStatus,
+    playing: playtime::PlayingStatus,
 }
 
 fn encoder_options(s: &Settings) -> Vec<EncoderOption> {
@@ -180,6 +190,7 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         dark: window::resolved_dark(&app),
         recording: app.state::<record::Recording>().status(),
         stream: app.state::<stream::Streaming>().status(),
+        playing: app.state::<Arc<playtime::PlayTime>>().status(),
     })
 }
 
@@ -311,6 +322,10 @@ fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings,
     }
     if old.theme != new.theme {
         window::apply_theme(&app);
+    }
+    let look = |s: &Settings| (s.crosshair, crosshair::Look::from(s), s.monitor.clone());
+    if look(&old) != look(&new) {
+        crosshair::apply(&app);
     }
     if old.clip_length != new.clip_length || old.hotkey != new.hotkey {
         tray::refresh(&app);
@@ -446,6 +461,20 @@ fn copy_clip(app: AppHandle, path: String) -> Result<(), String> {
     util::copy_file_to_clipboard(owner, &p)?;
     log::info!("copied {} to the clipboard", p.display());
     Ok(())
+}
+
+/// Play time per game, most recently played first.
+#[tauri::command]
+fn play_stats(app: AppHandle) -> Vec<playtime::GameStat> {
+    app.state::<Arc<playtime::PlayTime>>().stats()
+}
+
+/// Clears one game's play time.
+#[tauri::command]
+fn forget_game(app: AppHandle, name: String) -> Vec<playtime::GameStat> {
+    let pt = app.state::<Arc<playtime::PlayTime>>();
+    pt.forget(&name);
+    pt.stats()
 }
 
 /// Puts several clips on the clipboard at once.
@@ -640,6 +669,10 @@ fn sync_autostart(app: &AppHandle, enabled: bool) {
 
 fn shutdown(app: &AppHandle) {
     log::info!("shutting down");
+    crosshair::hide();
+    if let Some(pt) = app.try_state::<Arc<playtime::PlayTime>>() {
+        pt.save();
+    }
     stream::stop(app);
     if app.try_state::<record::Recording>().map(|r| r.is_active()).unwrap_or(false) {
         // Save the recording before the buffer goes away (up to ~20 s).
@@ -708,6 +741,7 @@ fn main() {
         .manage(clip::Saver::new())
         .manage(record::Recording::default())
         .manage(stream::Streaming::default())
+        .manage(Arc::new(playtime::PlayTime::load()))
         .setup(move |app| {
             // `--quit` with no Glint running: nothing to quit, so don't start one.
             if std::env::args().any(|a| a == "--quit") {
@@ -742,6 +776,8 @@ fn main() {
             }
             rec.apply();
             window::spawn_theme_watcher(handle.clone());
+            playtime::start(handle.clone());
+            crosshair::apply(&handle);
 
             if !settings.first_run_done {
                 let h2 = handle.clone();
@@ -810,6 +846,8 @@ fn main() {
             copy_clip,
             copy_clips,
             disk_space,
+            play_stats,
+            forget_game,
             shrink_clip,
             join_clips,
             make_gif,

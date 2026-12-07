@@ -35,6 +35,7 @@ pub enum Action {
     Pause,
     Mic,
     Webcam,
+    Crosshair,
     Show,
     Library,
 }
@@ -53,6 +54,7 @@ fn action_of(b: &Keybind) -> Action {
         "record" => Action::Record,
         "stream" => Action::Stream,
         "screenshot" => Action::Screenshot,
+        "crosshair" => Action::Crosshair,
         "pause" => Action::Pause,
         "mic" => Action::Mic,
         "webcam" => Action::Webcam,
@@ -142,6 +144,7 @@ pub fn dispatch(app: &AppHandle, shortcut: &Shortcut) {
         Action::Record => crate::record::toggle(&app),
         Action::Stream => crate::stream::toggle(&app),
         Action::Screenshot => crate::screenshot::request(&app),
+        Action::Crosshair => crate::crosshair::toggle(&app),
         Action::Pause => crate::toggle_pause_with_notice(&app),
         Action::Mic => crate::toggle_mic(&app),
         Action::Webcam => crate::toggle_webcam(&app),

@@ -5,12 +5,14 @@
   import House from "@lucide/svelte/icons/house";
   import Clapperboard from "@lucide/svelte/icons/clapperboard";
   import Settings2 from "@lucide/svelte/icons/settings-2";
+  import Gamepad2 from "@lucide/svelte/icons/gamepad-2";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
 
   const items: { id: Route; label: string; icon: typeof House }[] = [
     { id: "home", label: "Home", icon: House },
     { id: "library", label: "Library", icon: Clapperboard },
+    { id: "games", label: "Games", icon: Gamepad2 },
     { id: "settings", label: "Settings", icon: Settings2 },
   ];
 
@@ -20,7 +22,9 @@
     st === "recording"
       ? "Recording"
       : st === "paused"
-        ? "Paused"
+        ? app.gaming.waiting
+          ? "Waiting for a game"
+          : "Paused"
         : st === "error"
           ? "Recorder stopped"
           : app.status?.detecting

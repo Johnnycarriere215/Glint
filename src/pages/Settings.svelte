@@ -31,6 +31,7 @@
   import Pipette from "@lucide/svelte/icons/pipette";
   import Radio from "@lucide/svelte/icons/radio";
   import Lock from "@lucide/svelte/icons/lock";
+  import CrosshairIcon from "@lucide/svelte/icons/crosshair";
 
   const s = $derived(app.settings!);
 
@@ -46,6 +47,7 @@
     { id: "recording", label: "Recording" },
     { id: "streaming", label: "Streaming" },
     { id: "hotkeys", label: "Hotkeys" },
+    { id: "crosshair", label: "Crosshair" },
     { id: "output", label: "Output" },
     { id: "general", label: "General" },
   ];
@@ -207,6 +209,31 @@
   ];
   const arrange = () => api.openLayoutEditor().catch((e) => api.log("error", `layout editor: ${e}`));
 
+  // ------------------------------------------------------------ crosshair
+  const CROSS_STYLES = [
+    { value: "cross" as const, label: "Cross" },
+    { value: "crossdot" as const, label: "Cross + dot" },
+    { value: "dot" as const, label: "Dot" },
+    { value: "circle" as const, label: "Circle" },
+    { value: "t" as const, label: "T" },
+  ];
+  const CROSS_COLORS = ["#00FF66", "#FF3B3B", "#00E5FF", "#FFE600", "#FF4DFF", "#FFFFFF"];
+  let customCross = $state<HTMLInputElement>();
+  const isPresetCross = $derived(CROSS_COLORS.some((c) => c.toLowerCase() === s.crosshairColor.toLowerCase()));
+  const px = (v: number) => `${v} px`;
+  /** Rectangles for the preview, matching how crosshair.rs draws (centre at 0,0). */
+  const crossRects = $derived.by(() => {
+    const t = s.crosshairThickness, g = s.crosshairGap, l = s.crosshairSize, h = t / 2;
+    const r: [number, number, number, number][] = [];
+    if (s.crosshairStyle === "cross" || s.crosshairStyle === "crossdot" || s.crosshairStyle === "t") {
+      r.push([h + g, -h, l, t], [-h - g - l, -h, l, t], [-h, h + g, t, l]);
+      if (s.crosshairStyle !== "t") r.push([-h, -h - g - l, t, l]);
+      if (s.crosshairStyle === "crossdot") r.push([-h, -h, t, t]);
+    }
+    return r;
+  });
+  const crossReach = $derived(s.crosshairGap + s.crosshairSize + s.crosshairThickness + 3);
+
   // ------------------------------------------------------------ hotkeys
   const ACTIONS: { value: BindAction; label: string; detail: string }[] = [
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
@@ -216,6 +243,7 @@
     { value: "pause", label: "Pause / resume recording", detail: "Stops buffering until pressed again" },
     { value: "mic", label: "Mute / unmute microphone", detail: "Turns the mic track off or on" },
     { value: "webcam", label: "Webcam on / off", detail: "Shows or hides your camera in new clips" },
+    { value: "crosshair", label: "Crosshair on / off", detail: "Shows or hides the crosshair overlay" },
     { value: "show", label: "Open Glint", detail: "Brings this window to the front" },
     { value: "library", label: "Open Library", detail: "Jumps straight to your clips" },
   ];
@@ -484,6 +512,13 @@
     </Row>
 
     <Row
+      label="Clip only while playing"
+      description="Clipping pauses after 30 seconds with no game in front and picks up again when one is. Recordings and streams are never paused."
+    >
+      <Toggle label="Clip only while playing" checked={s.onlyInGames} onchange={(v) => set({ onlyInGames: v })} />
+    </Row>
+
+    <Row
       label="Keep going after the key"
       description="A clip also takes in the next few seconds after you press save, for when the good part is still happening."
     >
@@ -704,6 +739,91 @@
           number is added if a name is taken.
         </p>
       {/snippet}
+    </Row>
+  </Section>
+
+  <!-- ====================================================== Crosshair -->
+  <Section id="crosshair" title="Crosshair" icon={CrosshairIcon}>
+    <Row
+      label="Show a crosshair"
+      description="Draws a crosshair in the middle of the recorded display, over borderless and windowed games. It never shows up in clips, screenshots or streams. Games in exclusive full screen hide it."
+    >
+      <Toggle label="Show a crosshair" checked={s.crosshair} onchange={(v) => set({ crosshair: v })} />
+    </Row>
+
+    <Row label="Style">
+      <Segmented label="Crosshair style" options={CROSS_STYLES} value={s.crosshairStyle} onchange={(v) => set({ crosshairStyle: v })} />
+    </Row>
+
+    <Row label="Color">
+      <div class="swatches" role="radiogroup" aria-label="Crosshair color">
+        {#each CROSS_COLORS as c (c)}
+          <button
+            class="swatch"
+            role="radio"
+            aria-checked={c.toLowerCase() === s.crosshairColor.toLowerCase()}
+            aria-label={c}
+            style:--c={c}
+            onclick={() => set({ crosshairColor: c })}
+          >
+            {#if c.toLowerCase() === s.crosshairColor.toLowerCase()}<Check size={12} strokeWidth={3} color="#000" />{/if}
+          </button>
+        {/each}
+        <button
+          class="swatch custom-swatch"
+          class:on={!isPresetCross}
+          style:--c={isPresetCross ? "transparent" : s.crosshairColor}
+          aria-label="Custom color"
+          title="Custom color"
+          onclick={() => customCross?.click()}
+        >
+          {#if isPresetCross}<Pipette size={12} />{:else}<Check size={12} strokeWidth={3} />{/if}
+        </button>
+        <input
+          bind:this={customCross}
+          class="color-input"
+          type="color"
+          tabindex="-1"
+          aria-hidden="true"
+          value={s.crosshairColor}
+          onchange={(e) => set({ crosshairColor: e.currentTarget.value.toUpperCase() })}
+        />
+      </div>
+    </Row>
+
+    <Row label="Shape" stacked>
+      <div class="cross-edit">
+        <div class="cross-sliders">
+          <span class="caption">Length</span>
+          <Slider label="Length" value={s.crosshairSize} min={1} max={40} step={1} format={px} onchange={(v) => set({ crosshairSize: v })} />
+          <span class="caption">Thickness</span>
+          <Slider label="Thickness" value={s.crosshairThickness} min={1} max={8} step={1} format={px} onchange={(v) => set({ crosshairThickness: v })} />
+          <span class="caption">Gap</span>
+          <Slider label="Gap" value={s.crosshairGap} min={0} max={20} step={1} format={px} onchange={(v) => set({ crosshairGap: v })} />
+          <span class="caption">Dark outline</span>
+          <Toggle label="Dark outline" checked={s.crosshairOutline} onchange={(v) => set({ crosshairOutline: v })} />
+        </div>
+        <div class="cross-preview" aria-label="Preview" role="img">
+          <svg viewBox="{-crossReach} {-crossReach} {crossReach * 2} {crossReach * 2}" width={crossReach * 2 * 3} height={crossReach * 2 * 3} shape-rendering="crispEdges">
+            <g
+              fill={s.crosshairColor}
+              stroke={s.crosshairOutline ? "rgba(0,0,0,0.7)" : "none"}
+              stroke-width="2"
+              paint-order="stroke"
+            >
+              {#each crossRects as [x, y, w, h], i (i)}
+                <rect {x} {y} width={w} height={h} />
+              {/each}
+              {#if s.crosshairStyle === "dot"}
+                <circle r={Math.max(s.crosshairSize / 2, 1.5)} />
+              {:else if s.crosshairStyle === "circle"}
+                <circle r={Math.max(s.crosshairGap + s.crosshairSize, 2)} fill="none" stroke={s.crosshairColor} stroke-width={Math.max(s.crosshairThickness, 1.5)} />
+                <circle r="1" />
+              {/if}
+            </g>
+          </svg>
+        </div>
+      </div>
     </Row>
   </Section>
 
@@ -971,6 +1091,40 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .cross-edit {
+    display: flex;
+    gap: 24px;
+    align-items: center;
+  }
+
+  .cross-sliders {
+    flex: 1;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 12px 16px;
+  }
+
+  .cross-sliders :global(.toggle) {
+    justify-self: start;
+  }
+
+  .cross-preview {
+    display: grid;
+    place-items: center;
+    width: 200px;
+    height: 200px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: #6b7a66;
+    overflow: hidden;
+  }
+
+  .cross-preview svg {
+    max-width: 190px;
+    max-height: 190px;
   }
 
   .swatches {

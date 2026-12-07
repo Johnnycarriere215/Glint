@@ -80,6 +80,15 @@ setup wasn't available here, not that it failed.
 | Playback speed | **Pass** | `=` twice → 2×, `video.playbackRate` 2; the button cycles 1 / 1.5 / 2 / 0.25 / 0.5×. |
 | Thumbnail retry / startup order | **Partial** | The asset folders are now allowed before anything else at startup, and a thumbnail that fails to load is regenerated and retried (up to 6 times); the test copy logs no asset errors. But the installed copy still logs "asset protocol not configured" for one cached thumbnail of an older clip (7 times per start, as in every version since 1.0.0). The file exists, isn't locked and loads fine in the test copy; the cause is not found yet. |
 
+## 1.5.0 additions (2026-12-07, same machine)
+
+| Change | Result | Evidence |
+|---|---|---|
+| Play time / Games page | **Pass** | A window run from `steamapps\common\Glint Test Game` was detected as "Glint Test Game" within one 5 s tick; after it closed the Games page showed 20 s today / this week / all time and "last played". Reset cleared it (`play_stats` → `[]`). |
+| Clip only while playing | **Pass** | Turned on with no game in front: after ~30 s the buffer paused and Home / the sidebar said "Waiting for a game". When the test game came to the front, recording resumed by itself (`state: recording`, `waiting: false`). |
+| Crosshair overlay | **Pass** | Turning it on opened a 35 px (at 125%: 28 px) layered window centred on the display, visible, display affinity 0x11 (excluded from capture). A Glint screenshot taken while it was up has no crosshair in the centre. Turning it off closed the window. Every style draws, with corners clear (`draws_each_style`). |
+| Crosshair settings | **Pass** | Style, colour (six presets + custom), length / thickness / gap and outline, with a live preview; "Crosshair on / off" is a shortcut action. |
+
 ## NEVER-DO list
 
 | Rule | Status |

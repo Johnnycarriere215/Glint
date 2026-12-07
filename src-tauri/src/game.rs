@@ -1,6 +1,7 @@
 //! Which game (or app) is in front when a clip is saved, so clips can be named
-//! and filtered by it. Detection is a few Win32 calls on the foreground window
-//! at the moment of the key press; nothing runs in the background.
+//! and filtered by it. Detection is a few Win32 calls on the foreground window.
+//! [`foreground_game`] is the stricter check the play-time tracker polls: it
+//! only counts things that look like games.
 //!
 //! Naming order: the install folder for Steam / Epic / GOG / Xbox games (the
 //! exe name is often something like `Game-Win64-Shipping.exe`), then the exe's
@@ -15,7 +16,8 @@ use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersio
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId};
 
 /// Processes that are Windows itself rather than something being played.
 const IGNORED: [&str; 16] = [
@@ -46,6 +48,67 @@ const LIBRARIES: [&str; 6] = [
     "xboxgames\\",
     "riot games\\",
 ];
+
+/// Apps that often run full screen but aren't games.
+const NOT_GAMES: [&str; 34] = [
+    "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "arc", "vlc", "mpc-hc64", "mpc-hc",
+    "mpc-be64", "potplayermini64", "mpv", "wmplayer", "microsoft.media.player", "video.ui", "photos", "powerpnt",
+    "winword", "excel", "acrord32", "acrobat", "obs64", "discord", "spotify", "code", "devenv", "mstsc", "claude",
+    "slack", "ms-teams", "zoom", "windowsterminal",
+];
+
+/// The game in the foreground, if what's in front looks like one: it lives in
+/// a game library folder (Steam, Epic, …), or it fills its whole display and
+/// isn't a browser, video player or other everyday app. Names are cached per
+/// exe, so polling this costs a few Win32 calls.
+pub fn foreground_game() -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() || is_desktop(hwnd) {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let path = process_path(pid)?;
+        let stem = Path::new(&path).file_stem()?.to_string_lossy().to_lowercase();
+        if IGNORED.contains(&stem.as_str()) || NOT_GAMES.contains(&stem.as_str()) {
+            return None;
+        }
+        if library_folder(&path).is_none() && !fills_display(hwnd) {
+            return None;
+        }
+        let names = NAMES.get_or_init(Default::default);
+        if let Some(n) = names.lock().ok()?.get(&path) {
+            return n.clone();
+        }
+        let n = name_for(&path);
+        if let Ok(mut m) = names.lock() {
+            m.insert(path, n.clone());
+        }
+        n
+    }
+}
+
+/// The window covers its whole monitor (borderless or exclusive full screen).
+unsafe fn fills_display(hwnd: HWND) -> bool {
+    let mut r = Default::default();
+    if GetWindowRect(hwnd, &mut r).is_err() {
+        return false;
+    }
+    let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+        return false;
+    }
+    let m = mi.rcMonitor;
+    r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+}
 
 /// Name of the game or app in the foreground, if it's one worth naming.
 pub fn foreground() -> Option<String> {
