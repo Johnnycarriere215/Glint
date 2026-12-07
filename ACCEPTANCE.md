@@ -55,6 +55,20 @@ setup wasn't available here, not that it failed.
 | Keep going after the key (5 s) | **Pass** | Pressed at 17:54:00.7; the clip finished at 17:54:06.3 and holds the 30 s up to 5 s after the press. |
 | Favourites | **Pass** | Star saved in `favorites.json`, shown on the card and in the player; the Library's "Favourites (1)" filter showed exactly that clip. Renames carry the star; deletes drop it. |
 
+## 1.3.1 additions (2026-12-06, same machine)
+
+| Change | Result | Evidence |
+|---|---|---|
+| Library cards all the same width | **Pass** | Cards are `<button>`s and sized to their names, so long names made wider cards that overlapped; now `width: 100%`. Checked on screen with 16 clips. |
+| Newest clips first everywhere | **Pass** | Home's "Recent clips" showed the oldest three because the list wasn't sorted on load; now the newest three. |
+| Library grouped by day | **Pass** | "Today · 16 clips · 336 MB" heading when sorted by date; cards under it show only the time. Size sorts stay ungrouped. |
+| Select several clips | **Pass** | Ctrl+click then Shift+click selected 4; "4 selected · 99.5 MB"; Copy put all 4 files on the clipboard (CF_HDROP); Esc cleared it. Ctrl+A selects all shown. |
+| Delete several clips | **Pass** | 2 selected → "Delete 2 clips?" dialog → both moved to the Recycle Bin, 16 → 14 in the Library. |
+| Player next / previous clip | **Pass** | Opened the first clip (1 / 14), pressed `]` → the second (2 / 14), in the Library's order. |
+| Player shortcuts sheet | **Pass** | `?` and the keyboard button open the list; Close returns to the player. |
+| Free space on Home | **Pass** | "336 MB of clips · 214 GB free"; under 10 GB (or 5%) free a warning card replaces it. The warning itself was not triggered here. |
+| Tray "Take screenshot" | **Not verified** | Calls the same `screenshot::request` as the key; not clicked in the tray here. |
+
 ## NEVER-DO list
 
 | Rule | Status |

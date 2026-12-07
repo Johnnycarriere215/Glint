@@ -1,21 +1,39 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, fileUrl, type ClipInfo } from "../lib/api";
-  import { duration, size, when } from "../lib/format";
+  import { duration, size, when, clock } from "../lib/format";
   import Film from "@lucide/svelte/icons/film";
   import Star from "@lucide/svelte/icons/star";
+  import Check from "@lucide/svelte/icons/check";
 
   let {
     clip,
     scrub = false,
+    selected = false,
+    selecting = false,
+    timeOnly = false,
     onopen,
     oncontext,
+    onselect,
   }: {
     clip: ClipInfo;
     scrub?: boolean;
+    /** Ticked in a multi-selection. */
+    selected?: boolean;
+    /** A selection is in progress: a click ticks instead of opening. */
+    selecting?: boolean;
+    /** Under a day heading the date is already shown: just the time. */
+    timeOnly?: boolean;
     onopen?: (clip: ClipInfo) => void;
     oncontext?: (e: MouseEvent, clip: ClipInfo) => void;
+    /** Ctrl/Shift-click, the tick box, or any click while selecting. */
+    onselect?: (clip: ClipInfo, e: MouseEvent) => void;
   } = $props();
+
+  function click(e: MouseEvent) {
+    if (onselect && (selecting || e.ctrlKey || e.shiftKey)) onselect(clip, e);
+    else onopen?.(clip);
+  }
 
   const FRAMES = 12;
 
@@ -89,7 +107,10 @@
 <button
   bind:this={el}
   class="clip"
-  onclick={() => onopen?.(clip)}
+  class:selected
+  class:selecting
+  aria-pressed={onselect ? selected : undefined}
+  onclick={click}
   oncontextmenu={(e) => {
     e.preventDefault();
     oncontext?.(e, clip);
@@ -120,10 +141,27 @@
     {#if clip.favorite}
       <span class="fav" title="Favourite"><Star size={12} fill="currentColor" /></span>
     {/if}
+    {#if onselect}
+      <span
+        class="tick"
+        role="checkbox"
+        tabindex="-1"
+        aria-checked={selected}
+        aria-label="Select"
+        title={selected ? "Unselect" : "Select"}
+        onclick={(e) => {
+          e.stopPropagation();
+          onselect(clip, e);
+        }}
+        onkeydown={() => {}}
+      >
+        {#if selected}<Check size={13} strokeWidth={3} />{/if}
+      </span>
+    {/if}
   </div>
   <div class="meta">
     <span class="name">{clip.name.replace(/\.mp4$/i, "")}</span>
-    <span class="sub num">{when(clip.modified)} · {size(clip.size)}</span>
+    <span class="sub num">{timeOnly ? clock(clip.modified) : when(clip.modified)} · {size(clip.size)}</span>
   </div>
 </button>
 
@@ -132,6 +170,8 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    /* A button sizes to its text otherwise: long names made wider cards. */
+    width: 100%;
     min-width: 0;
     padding: 6px 6px 10px;
     border-radius: var(--radius);
@@ -230,9 +270,42 @@
     transition: opacity var(--t-fast) var(--ease);
   }
 
+  .tick {
+    position: absolute;
+    left: 7px;
+    top: 7px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.45);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+    opacity: 0;
+    transition: opacity var(--t) var(--ease);
+  }
+
+  .clip:hover .tick,
+  .clip.selecting .tick,
+  .clip.selected .tick {
+    opacity: 1;
+  }
+
+  .clip.selected .tick {
+    background: var(--accent);
+    box-shadow: none;
+  }
+
+  .clip.selected .thumb {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      var(--shadow-sm);
+  }
+
   .fav {
     position: absolute;
-    left: 6px;
+    right: 6px;
     top: 6px;
     display: grid;
     place-items: center;

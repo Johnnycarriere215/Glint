@@ -23,6 +23,10 @@
   import Maximize from "@lucide/svelte/icons/maximize";
   import Star from "@lucide/svelte/icons/star";
   import Minimize2 from "@lucide/svelte/icons/minimize-2";
+  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import Keyboard from "@lucide/svelte/icons/keyboard";
+  import Dialog from "../components/ui/Dialog.svelte";
 
   let { clip }: { clip: ClipInfo } = $props();
 
@@ -188,10 +192,40 @@
   function close() {
     video?.pause();
     app.playing = null;
+    app.queue = null;
   }
 
+  // Next / previous clip, in the order the Library showed them.
+  const order = $derived.by(() => {
+    const byPath = new Map(app.clips.map((c) => [c.path, c]));
+    const q = app.queue?.map((p) => byPath.get(p)).filter((c): c is ClipInfo => !!c);
+    return q?.length ? q : app.clips;
+  });
+  const at = $derived(order.findIndex((c) => c.path === clip.path));
+  const prevClip = $derived(at > 0 ? order[at - 1] : null);
+  const nextClip = $derived(at >= 0 && at < order.length - 1 ? order[at + 1] : null);
+  function go(c: ClipInfo | null) {
+    if (!c) return;
+    video?.pause();
+    app.playing = c;
+  }
+
+  let help = $state(false);
+  const SHORTCUTS: [string, string][] = [
+    ["Space or K", "Play / pause"],
+    ["← →", "Back / forward 1 second (Shift: 5 s)"],
+    ["Ctrl + ← →", "One frame"],
+    ["I / O", "Start / end of the trim"],
+    ["Ctrl + S", "Save the trim"],
+    ["M", "Mute"],
+    ["F", "Full screen"],
+    ["[ ]  or  Page Up / Down", "Previous / next clip"],
+    ["?", "This list"],
+    ["Esc", "Back to your clips"],
+  ];
+
   function key(e: KeyboardEvent) {
-    if (app.renaming || app.deleting || app.clipMenu) return;
+    if (app.renaming || app.deleting || app.clipMenu || help) return;
     const t = e.target as HTMLElement;
     if (t.tagName === "INPUT") return;
     const step = e.shiftKey ? 5 : 1;
@@ -224,6 +258,19 @@
       case "Escape":
         if (!document.fullscreenElement) close();
         break;
+      case "[":
+      case "PageUp":
+        e.preventDefault();
+        go(prevClip);
+        break;
+      case "]":
+      case "PageDown":
+        e.preventDefault();
+        go(nextClip);
+        break;
+      case "?":
+        help = true;
+        break;
       case "s":
         if (e.ctrlKey) {
           e.preventDefault();
@@ -239,6 +286,15 @@
 <div class="player" transition:fade={{ duration: 180 }}>
   <header class="bar">
     <button class="btn ghost sm" onclick={close}><ArrowLeft size={15} />Back</button>
+    <div class="step">
+      <button class="icon-btn" title="Previous clip  [" aria-label="Previous clip" disabled={!prevClip} onclick={() => go(prevClip)}>
+        <ChevronLeft size={16} />
+      </button>
+      {#if at >= 0}<span class="pos num">{at + 1} / {order.length}</span>{/if}
+      <button class="icon-btn" title="Next clip  ]" aria-label="Next clip" disabled={!nextClip} onclick={() => go(nextClip)}>
+        <ChevronRight size={16} />
+      </button>
+    </div>
     <div class="title-block">
       <span class="name" title={clip.name}>{clip.name.replace(/\.mp4$/i, "")}</span>
       <span class="sub num">
@@ -273,6 +329,7 @@
       <button class="icon-btn" title="Show in folder" aria-label="Show in folder" onclick={() => api.reveal(clip.path)}><FolderSearch size={16} /></button>
       <button class="icon-btn" title="Rename" aria-label="Rename" onclick={() => (app.renaming = clip)}><PenLine size={16} /></button>
       <button class="icon-btn danger" title="Delete" aria-label="Delete" onclick={() => (app.deleting = clip)}><Trash2 size={16} /></button>
+      <button class="icon-btn" title="Keyboard shortcuts  ?" aria-label="Keyboard shortcuts" onclick={() => (help = true)}><Keyboard size={16} /></button>
     </div>
   </header>
 
@@ -383,6 +440,20 @@
     </div>
   </div>
 </div>
+
+{#if help}
+  <Dialog title="Keyboard shortcuts" onclose={() => (help = false)}>
+    <dl class="keys">
+      {#each SHORTCUTS as [k, what]}
+        <dt>{k}</dt>
+        <dd>{what}</dd>
+      {/each}
+    </dl>
+    {#snippet actions()}
+      <button class="btn" onclick={() => (help = false)} data-autofocus>Close</button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 <style>
   .player {
@@ -637,6 +708,37 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+  }
+
+  .step {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .pos {
+    min-width: 44px;
+    font-size: 12px;
+    text-align: center;
+    color: var(--text-3);
+  }
+
+  .keys {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 20px;
+    margin: 4px 0 0;
+    font-size: 13px;
+  }
+
+  .keys dt {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .keys dd {
+    margin: 0;
+    color: var(--text-2);
   }
 
   .icon-btn.on {

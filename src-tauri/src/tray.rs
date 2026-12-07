@@ -49,6 +49,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let save = MenuItem::with_id(app, "save", format!("Save clip\t{hotkey}"), true, None::<&str>)?;
     let record = MenuItem::with_id(app, "record", "Start recording", true, None::<&str>)?;
     let stream = MenuItem::with_id(app, "stream", "Go live", true, None::<&str>)?;
+    let screenshot = MenuItem::with_id(app, "screenshot", "Take screenshot", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause clipping", true, None::<&str>)?;
     let library = MenuItem::with_id(app, "library", "Open Library", true, None::<&str>)?;
     let arrange = MenuItem::with_id(app, "arrange", "Arrange webcam…", true, None::<&str>)?;
@@ -59,6 +60,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         &[
             &save,
             &record,
+            &screenshot,
             &stream,
             &PredefinedMenuItem::separator(app)?,
             &pause,
@@ -77,6 +79,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, ev| match ev.id().as_ref() {
             "save" => clip::request_save(app),
             "record" => crate::record::toggle(app),
+            "screenshot" => crate::screenshot::request(app),
             "stream" => crate::stream::toggle(app),
             "pause" => {
                 // Restarting audio streams can take a moment: keep the tray responsive.

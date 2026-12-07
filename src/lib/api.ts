@@ -279,6 +279,9 @@ export const api = {
   reveal: (path: string) => invoke<void>("reveal_clip", { path }),
   /** Puts the clip file on the clipboard, for pasting into a chat or folder. */
   copy: (path: string) => invoke<void>("copy_clip", { path }),
+  copyMany: (paths: string[]) => invoke<void>("copy_clips", { paths }),
+  /** Free and total bytes on the clips folder's drive. */
+  diskSpace: () => invoke<{ free: number; total: number } | null>("disk_space"),
   openFolder: () => invoke<void>("open_folder"),
   /** A copy under Discord's 10 MB limit (re-encoded), also put on the clipboard. */
   shrink: (path: string) => invoke<ClipInfo>("shrink_clip", { path }),

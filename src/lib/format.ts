@@ -47,6 +47,32 @@ export function when(ms: number): string {
   return yearFmt.format(d);
 }
 
+/** "5:54 PM" */
+export function clock(ms: number): string {
+  return timeFmt.format(new Date(ms));
+}
+
+/** Local midnight of the day `ms` falls on. */
+export function dayStart(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long" });
+const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+const longYearFmt = new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", year: "numeric" });
+
+/** "Today", "Yesterday", "Thursday", "Monday, November 30", "June 2, 2025" */
+export function dayLabel(ms: number): string {
+  const days = Math.round((dayStart(Date.now()) - dayStart(ms)) / 86_400_000);
+  const d = new Date(ms);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days > 1 && days < 7) return weekdayFmt.format(d);
+  if (d.getFullYear() === new Date().getFullYear()) return longDayFmt.format(d);
+  return longYearFmt.format(d);
+}
+
 /** 1920×1080 at 60 fps → "1080p60"; non-standard sizes fall back to WxH. */
 export function resLabel(width: number, height: number, fps?: number): string {
   if (!width || !height) return "";

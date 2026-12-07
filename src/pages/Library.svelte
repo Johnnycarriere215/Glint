@@ -1,7 +1,11 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
-  import { api } from "../lib/api";
-  import { size } from "../lib/format";
+  import { api, errText, type ClipInfo } from "../lib/api";
+  import { size, dayStart, dayLabel } from "../lib/format";
+  import Dialog from "../components/ui/Dialog.svelte";
+  import Copy from "@lucide/svelte/icons/copy";
+  import Star from "@lucide/svelte/icons/star";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
   import ClipCard from "../components/ClipCard.svelte";
   import { flip } from "svelte/animate";
   import { cubicOut } from "svelte/easing";
@@ -64,8 +68,104 @@
     return list.sort(by[sort]);
   });
   const total = $derived(app.clips.reduce((n, c) => n + c.size, 0));
+  const bytes = (list: ClipInfo[]) => list.reduce((n, c) => n + c.size, 0);
+
+  // Sorted by date, clips sit under a heading per day.
+  const groups = $derived.by(() => {
+    if (sort !== "new" && sort !== "old") return [{ key: 0, label: "", clips: shown }];
+    const out: { key: number; label: string; clips: ClipInfo[] }[] = [];
+    for (const c of shown) {
+      const k = dayStart(c.modified);
+      const last = out[out.length - 1];
+      if (last?.key === k) last.clips.push(c);
+      else out.push({ key: k, label: dayLabel(c.modified), clips: [c] });
+    }
+    return out;
+  });
+
+  // ---------------------------------------------------------- selection
+  let selected = $state<string[]>([]);
+  let anchor: string | null = null;
+  const selecting = $derived(selected.length > 0);
+  const picked = $derived(app.clips.filter((c) => selected.includes(c.path)));
+  const allStarred = $derived(picked.length > 0 && picked.every((c) => c.favorite));
+  let confirmDelete = $state(false);
+  let working = $state(false);
+
+  // Clips filtered out of view (or deleted) leave the selection.
+  $effect(() => {
+    const visible = new Set(shown.map((c) => c.path));
+    if (selected.some((p) => !visible.has(p))) selected = selected.filter((p) => visible.has(p));
+  });
+
+  /** Click toggles one clip; Shift+click adds the range from the last one. */
+  function select(c: ClipInfo, e: MouseEvent) {
+    if (e.shiftKey && anchor) {
+      const paths = shown.map((x) => x.path);
+      const a = paths.indexOf(anchor);
+      const b = paths.indexOf(c.path);
+      if (a >= 0 && b >= 0) {
+        selected = [...new Set([...selected, ...paths.slice(Math.min(a, b), Math.max(a, b) + 1)])];
+        return;
+      }
+    }
+    anchor = c.path;
+    selected = selected.includes(c.path) ? selected.filter((p) => p !== c.path) : [...selected, c.path];
+  }
+
+  const plural = (n: number) => `${n} clip${n === 1 ? "" : "s"}`;
+
+  async function copySelected() {
+    try {
+      await api.copyMany(selected);
+      app.flash(`Copied ${plural(selected.length)}. Paste them into a chat or a folder.`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    }
+  }
+
+  async function starSelected() {
+    const on = !allStarred;
+    try {
+      for (const c of picked) if (c.favorite !== on) app.clipRenamed(c.path, await api.setFavorite(c.path, on));
+      app.flash(on ? `Added ${plural(picked.length)} to favourites` : `Removed ${plural(picked.length)} from favourites`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    }
+  }
+
+  async function deleteSelected() {
+    if (working) return;
+    working = true;
+    let n = 0;
+    for (const p of [...selected]) {
+      try {
+        await api.remove(p);
+        app.clipDeleted(p);
+        n += 1;
+      } catch (e) {
+        app.flash(errText(e), "error");
+        break;
+      }
+    }
+    working = false;
+    confirmDelete = false;
+    selected = [];
+    if (n) app.flash(`Moved ${plural(n)} to the Recycle Bin`);
+  }
 
   function key(e: KeyboardEvent) {
+    if (app.playing || app.renaming || app.deleting || app.clipMenu || confirmDelete) return;
+    const typing = document.activeElement?.tagName === "INPUT";
+    if (e.key === "Escape" && selecting && !typing) {
+      selected = [];
+      return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === "a" && !typing && shown.length) {
+      e.preventDefault();
+      selected = shown.map((c) => c.path);
+      return;
+    }
     if ((e.ctrlKey && e.key.toLowerCase() === "f") || (e.key === "/" && document.activeElement?.tagName !== "INPUT")) {
       e.preventDefault();
       searchEl?.focus();
@@ -85,6 +185,19 @@
       </p>
     </div>
     <div class="tools">
+      {#if selecting}
+        <div class="selbar" in:fade={{ duration: 120 }}>
+          <span class="count num">{selected.length} selected · {size(bytes(picked))}</span>
+          <button class="btn sm" onclick={copySelected} title="Paste them into a chat or a folder"><Copy size={14} />Copy</button>
+          <button class="btn sm" onclick={starSelected}>
+            <Star size={14} fill={allStarred ? "currentColor" : "none"} />{allStarred ? "Unstar" : "Favourite"}
+          </button>
+          <button class="btn sm danger" onclick={() => (confirmDelete = true)}><Trash2 size={14} />Delete…</button>
+          <button class="icon-btn" title="Clear selection (Esc)" aria-label="Clear selection" onclick={() => (selected = [])}>
+            <X size={16} />
+          </button>
+        </div>
+      {:else}
       <label class="search">
         <Search size={14} />
         <input
@@ -108,22 +221,40 @@
       <button class="icon-btn" title="Open folder" aria-label="Open clips folder" onclick={() => api.openFolder()}>
         <FolderOpen size={16} />
       </button>
+      {/if}
     </div>
   </header>
 
   {#if shown.length}
-    <div class="grid">
-      {#each shown as clip (clip.path)}
-        <div class="cell" animate:flip={{ duration: ms(200), easing: cubicOut }} in:fade={{ duration: 180 }} out:fade={{ duration: 120 }}>
-          <ClipCard
-            {clip}
-            scrub
-            onopen={(c) => (app.playing = c)}
-            oncontext={(e, c) => (app.clipMenu = { x: e.clientX, y: e.clientY, clip: c })}
-          />
+    {#each groups as g (g.key)}
+      <section class="day">
+        {#if g.label}
+          <h2 class="day-head">
+            <span>{g.label}</span>
+            <span class="day-sub num">{plural(g.clips.length)} · {size(bytes(g.clips))}</span>
+          </h2>
+        {/if}
+        <div class="grid">
+          {#each g.clips as clip (clip.path)}
+            <div class="cell" animate:flip={{ duration: ms(200), easing: cubicOut }} in:fade={{ duration: 180 }} out:fade={{ duration: 120 }}>
+              <ClipCard
+                {clip}
+                scrub
+                {selecting}
+                selected={selected.includes(clip.path)}
+                timeOnly={!!g.label}
+                onselect={select}
+                onopen={(c) => {
+                  app.queue = shown.map((x) => x.path);
+                  app.playing = c;
+                }}
+                oncontext={(e, c) => (app.clipMenu = { x: e.clientX, y: e.clientY, clip: c })}
+              />
+            </div>
+          {/each}
         </div>
-      {/each}
-    </div>
+      </section>
+    {/each}
   {:else if app.clipsLoaded}
     <div class="empty">
       {#if query || game !== ALL}
@@ -138,6 +269,18 @@
     </div>
   {/if}
 </div>
+
+{#if confirmDelete}
+  <Dialog title={`Delete ${plural(selected.length)}?`} onclose={() => !working && (confirmDelete = false)}>
+    <p>
+      {plural(selected.length)} ({size(bytes(picked))}) will be moved to the Recycle Bin. You can restore them from there.
+    </p>
+    {#snippet actions()}
+      <button class="btn" onclick={() => (confirmDelete = false)} disabled={working} data-autofocus>Cancel</button>
+      <button class="btn danger" onclick={deleteSelected} disabled={working}>{working ? "Deleting…" : "Delete"}</button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 <style>
   .lib {
@@ -198,11 +341,43 @@
     min-width: 0;
   }
 
+  .selbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+  }
+
+  .count {
+    margin-right: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .day {
+    margin-top: 24px;
+  }
+
+  .day-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .day-sub {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-3);
+  }
+
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 8px;
-    margin: 24px -6px 0;
+    margin: 0 -6px;
   }
 
   .empty {

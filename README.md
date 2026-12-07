@@ -12,7 +12,7 @@
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
-  <img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-1f1f24">
+  <img alt="Version 1.3.1" src="https://img.shields.io/badge/version-1.3.1-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -45,7 +45,8 @@ for as long as you like and streams to Twitch or YouTube.
   in a live preview of your display, OBS style: any size, rounded, square or round.
 - **Light on your PC.** Uses your graphics card to record, so your frame rate stays where it was.
 - **Clips at your fingertips.** Browse, play, trim and rename your clips in a built-in library.
-  Trimming never touches the original. Star your favourites so they're easy to find.
+  Trimming never touches the original. Star your favourites so they're easy to find, and select
+  several clips at once to copy, star or delete them together.
 - **Made for sharing.** Copy a clip and paste it straight into Discord, or let Glint make a copy
   under Discord's 10 MB limit in a few seconds. New clips can go on the clipboard by themselves.
 - **Catch the whole moment.** A clip can keep recording for a few seconds after you press the key,

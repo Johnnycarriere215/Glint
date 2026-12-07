@@ -42,6 +42,8 @@ class AppState {
   route = $state<Route>("home");
   /** Clip open in the player, if any (overlays the current page). */
   playing = $state<ClipInfo | null>(null);
+  /** The order the player steps through with next/previous (paths); all clips if null. */
+  queue = $state<string[] | null>(null);
 
   clips = $state<ClipInfo[]>([]);
   clipsLoaded = $state(false);
@@ -134,7 +136,7 @@ class AppState {
 
   async loadClips() {
     try {
-      this.clips = await api.listClips();
+      this.clips = (await api.listClips()).sort((a, b) => b.modified - a.modified);
     } catch (e) {
       api.log("warn", `list clips: ${errText(e)}`);
     } finally {

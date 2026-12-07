@@ -448,6 +448,36 @@ fn copy_clip(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts several clips on the clipboard at once.
+#[tauri::command]
+fn copy_clips(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
+    let files = paths.iter().map(|p| ensure_clip(&app, p)).collect::<Result<Vec<_>, _>>()?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let owner = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .ok_or("Couldn't copy the clips")?;
+    util::copy_files_to_clipboard(owner, &files)?;
+    log::info!("copied {} clips to the clipboard", files.len());
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiskSpace {
+    free: u64,
+    total: u64,
+}
+
+/// Free and total space on the drive that holds the clips folder.
+#[tauri::command]
+fn disk_space(app: AppHandle) -> Option<DiskSpace> {
+    let dir = app.state::<SettingsStore>().get().output_dir();
+    util::disk_space(&dir).map(|(free, total)| DiskSpace { free, total })
+}
+
 /// Makes a copy small enough for Discord's upload limit (re-encodes, on
 /// request only) and puts it on the clipboard.
 #[tauri::command]
@@ -744,6 +774,8 @@ fn main() {
             open_clip,
             reveal_clip,
             copy_clip,
+            copy_clips,
+            disk_space,
             shrink_clip,
             set_favorite,
             take_screenshot,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
   import { api, errText } from "../lib/api";
-  import { resLabel } from "../lib/format";
+  import { resLabel, size } from "../lib/format";
   import StatusDot from "../components/StatusDot.svelte";
   import Keycap from "../components/Keycap.svelte";
   import ClipCard from "../components/ClipCard.svelte";
@@ -29,6 +29,21 @@
   const recState = $derived(st?.state ?? "starting");
   const len = $derived(s.clipLength);
   const recent = $derived(app.clips.slice(0, 3));
+  const clipBytes = $derived(app.clips.reduce((n, c) => n + c.size, 0));
+
+  // Free space on the clips drive, checked when Home is shown and after each new clip.
+  let disk = $state<{ free: number; total: number } | null>(null);
+  $effect(() => {
+    void app.clips.length;
+    void app.outputDir;
+    if (!app.visible) return;
+    api
+      .diskSpace()
+      .then((d) => (disk = d))
+      .catch(() => {});
+  });
+  /** Under 10 GB free, or under 5% of the drive: worth a warning. */
+  const lowDisk = $derived(!!disk && (disk.free < 10e9 || disk.free < disk.total * 0.05));
   const folderName = $derived(
     app.outputDir === app.downloadsDir ? "Downloads" : (app.outputDir.split(/[\\/]/).filter(Boolean).pop() ?? "your folder"),
   );
@@ -256,10 +271,24 @@
     </div>
   </section>
 
+  {#if lowDisk && disk}
+    <div class="card low-disk" role="status">
+      <TriangleAlert size={16} />
+      <p>
+        Only <strong class="num">{size(disk.free)}</strong> free on the drive your clips are saved to. Clips and recordings
+        stop saving when it's full.
+      </p>
+      <button class="btn sm" onclick={() => app.go("library")}>Review clips</button>
+    </div>
+  {/if}
+
   <section class="recent">
     <div class="section-head">
       <h2 class="heading">Recent clips</h2>
       {#if app.clips.length}
+        <span class="usage num">
+          {size(clipBytes)} of clips{#if disk && !lowDisk}{` · ${size(disk.free)} free`}{/if}
+        </span>
         <button class="btn ghost sm" onclick={() => app.go("library")}>View all<ArrowRight size={14} /></button>
       {/if}
     </div>
@@ -492,10 +521,33 @@
     text-transform: uppercase;
   }
 
+  .usage {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+
+  .low-disk {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 24px;
+    color: var(--warning);
+  }
+
+  .low-disk p {
+    flex: 1;
+    margin: 0;
+    font-size: 13px;
+    color: var(--text);
+  }
+
   .section-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     margin-bottom: 12px;
     min-height: 28px;
   }

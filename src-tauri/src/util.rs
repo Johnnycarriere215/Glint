@@ -409,6 +409,11 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 /// Puts a file on the clipboard the way Explorer's Copy does (CF_HDROP), so
 /// Ctrl+V pastes the clip itself into Discord, a chat or a folder.
 pub fn copy_file_to_clipboard(owner: windows::Win32::Foundation::HWND, path: &std::path::Path) -> Result<(), String> {
+    copy_files_to_clipboard(owner, &[path.to_path_buf()])
+}
+
+/// Puts several files on the clipboard at once.
+pub fn copy_files_to_clipboard(owner: windows::Win32::Foundation::HWND, paths: &[std::path::PathBuf]) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
@@ -416,14 +421,14 @@ pub fn copy_file_to_clipboard(owner: windows::Win32::Foundation::HWND, path: &st
     use windows::Win32::UI::Shell::DROPFILES;
     const CF_HDROP: u32 = 15;
 
-    // DROPFILES header, then the wide path, then a double NUL.
+    // DROPFILES header, then each wide path with its NUL, then one more NUL.
     // Backslashes only: some paste targets don't accept forward slashes.
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .map(|c| if c == u16::from(b'/') { u16::from(b'\\') } else { c })
-        .chain([0, 0])
-        .collect();
+    let mut wide: Vec<u16> = Vec::new();
+    for path in paths {
+        wide.extend(path.as_os_str().encode_wide().map(|c| if c == u16::from(b'/') { u16::from(b'\\') } else { c }));
+        wide.push(0);
+    }
+    wide.push(0);
     let head = std::mem::size_of::<DROPFILES>();
     let bytes = head + wide.len() * 2;
     unsafe {
@@ -464,4 +469,17 @@ pub fn copy_file_to_clipboard(owner: windows::Win32::Foundation::HWND, path: &st
             }
         }
     }
+}
+
+/// Free and total bytes on the drive holding `dir` (or its nearest existing parent).
+pub fn disk_space(dir: &std::path::Path) -> Option<(u64, u64)> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let mut d = dir;
+    while !d.exists() {
+        d = d.parent()?;
+    }
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(d.as_os_str()), Some(&mut free), Some(&mut total), None) }.ok()?;
+    Some((free, total))
 }
