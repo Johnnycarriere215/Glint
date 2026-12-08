@@ -413,6 +413,10 @@
         ontimeupdate={timeupdate}
         onclick={toggle}
         ondblclick={() => video?.requestFullscreen?.()}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          app.clipMenu = { x: e.clientX, y: e.clientY, clip };
+        }}
         preload="auto"
       ></video>
     {/if}

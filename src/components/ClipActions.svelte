@@ -19,7 +19,8 @@
   const copyClip = (c: ClipInfo) => run(() => api.copy(c.path).then(() => app.flash("Copied. Paste it into a chat or a folder.")));
 
   const items = (c: ClipInfo): MenuItem[] => [
-    { label: "Play in Glint", icon: Play, run: () => (app.playing = c) },
+    // Already playing it (the menu was opened on the Player's video): no need to offer it.
+    ...(app.playing?.path === c.path ? [] : [{ label: "Play in Glint", icon: Play, run: () => (app.playing = c) }]),
     // Hidden when no video player is installed (Linux), since it would have nothing to open with.
     ...(app.canOpenExternally ? [{ label: "Open", icon: ExternalLink, run: () => run(() => api.open(c.path)) }] : []),
     { label: "Copy", icon: Copy, run: () => copyClip(c) },
