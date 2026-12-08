@@ -19,6 +19,7 @@ const VERSION: u32 = 4;
 const OLD_PATTERN: &str = "Glint {date} {time}";
 const DEFAULT_PATTERN: &str = "{game} {date} {time}";
 /// Stream services with a fixed ingest server; "custom" uses `stream_server`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const STREAM_SERVICES: [(&str, &str); 2] =
     [("twitch", "rtmp://live.twitch.tv/app"), ("youtube", "rtmp://a.rtmp.youtube.com/live2")];
 pub const STREAM_HEIGHTS: [u32; 3] = [720, 900, 1080];
@@ -409,6 +410,7 @@ impl SettingsStore {
 
 impl Settings {
     /// The RTMP server for the chosen service.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn stream_url(&self) -> String {
         STREAM_SERVICES
             .iter()

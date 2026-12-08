@@ -180,7 +180,7 @@
   app.refreshDevices();
 
   const micOptions = $derived([
-    { value: "default", label: "Windows default", detail: app.mics.find((m) => m.isDefault)?.name },
+    { value: "default", label: app.platform === "linux" ? "System default" : "Windows default", detail: app.mics.find((m) => m.isDefault)?.name },
     ...app.mics.map((m) => ({ value: m.id, label: m.name })),
   ]);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -394,7 +394,7 @@
 
     <Row
       label="Desktop audio"
-      description={app.desktopDevice ? `${app.desktopDevice} · follows your Windows output` : "Everything you hear, from your default output"}
+      description={app.desktopDevice ? `${app.desktopDevice} · follows your ${app.platform === "linux" ? "default" : "Windows"} output` : "Everything you hear, from your default output"}
     >
       <Slider
         label="Desktop volume"
@@ -829,8 +829,8 @@
 
   <!-- ====================================================== General -->
   <Section id="general" title="General" icon={Settings2}>
-    <Row label="Start with Windows" description="Glint starts in the tray and records right away.">
-      <Toggle label="Start with Windows" checked={s.startWithWindows} onchange={(v) => set({ startWithWindows: v })} />
+    <Row label={app.platform === "linux" ? "Start on login" : "Start with Windows"} description="Glint starts in the tray and records right away.">
+      <Toggle label={app.platform === "linux" ? "Start on login" : "Start with Windows"} checked={s.startWithWindows} onchange={(v) => set({ startWithWindows: v })} />
     </Row>
     <Row label="Copy new clips" description="Each new clip and screenshot goes on the clipboard, ready to paste into a chat.">
       <Toggle label="Copy new clips" checked={s.copyAfterSave} onchange={(v) => set({ copyAfterSave: v })} />

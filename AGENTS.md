@@ -24,7 +24,10 @@ Keep this stack. Don't add a framework, a UI kit or a CSS tool.
 
 ```
 src-tauri/src/
-  main.rs            app setup, every #[tauri::command], update_settings side effects
+  main.rs            includes app_windows.rs or app_linux.rs at the crate root
+  app_windows.rs     Windows app setup, every #[tauri::command], update_settings side effects
+  app_linux.rs       Linux app setup and commands (see "Linux" below)
+  linux/             Linux recorder (gpu-screen-recorder), util, clip, tray, toast, ipc
   settings.rs        Settings struct, defaults, sanitize/migrate (VERSION), JSON store
   recorder/mod.rs    replay buffer: FFmpeg supervisor, segments, restart logic, status
   recorder/encoder.rs encoder detection, FFmpeg filter graphs and encoder args
@@ -96,6 +99,27 @@ for a test.
 - `scripts/perf.ps1` samples CPU and memory of Glint and its FFmpeg children.
 - [ACCEPTANCE.md](ACCEPTANCE.md) is the release checklist. Run through it before a release
   and update the evidence column.
+
+## Linux
+
+The Linux build (`app_linux.rs`, `linux/`) shares settings, the library, exports and the UI
+with Windows. Everything Windows-only is behind `cfg`: `main.rs` includes one app shell or
+the other, and the Windows crates are target-specific in `Cargo.toml`.
+
+- **Replay buffer:** `gpu-screen-recorder -r <clip length> -replay-storage ram` (GPU encode,
+  CBR). A save sends `save-replay` (with `seconds` for shorter keybinds) over its `-ipc`
+  socket; the reply is the file it wrote. `linux/clip.rs` stream-copies that into the clips
+  folder with Glint's name, track titles (Mixed / Desktop / Microphone) and game tag.
+- **Save key:** Wayland has no global key grabs. The compositor binds the key to
+  `glint --save`, which writes `save` to `$XDG_RUNTIME_DIR/glint.sock` and exits.
+  `glint --show`, `--library`, `--toggle-pause`, `--quit` work the same way.
+- **Folders:** settings in `~/.config/glint`, data/logs in `~/.local/share/glint`, clips in
+  `~/Videos/Glint` by default. `GLINT_PROFILE=dev` gives separate folders and sockets.
+- **Not on Linux yet:** recordings, streaming, webcam overlay, layout editor, crosshair,
+  screenshots, play time, per-source volume. Their commands answer with an error.
+- **Build:** needs `webkit2gtk-4.1`, `xdotool` (libxdo), `gpu-screen-recorder`, `ffmpeg`,
+  `wl-clipboard` and `libnotify`. `npx tauri build` (bundling is off in
+  `tauri.linux.conf.json`), then `scripts/install-linux.sh` installs to `~/.local`.
 
 ## Rules (never break these)
 

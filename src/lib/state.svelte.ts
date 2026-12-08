@@ -22,6 +22,7 @@ class AppState {
   ready = $state(false);
   version = $state("");
   isWin11 = $state(true);
+  platform = $state<"windows" | "linux">("windows");
   settings = $state<Settings | null>(null);
   status = $state<RecStatus | null>(null);
   recording = $state<RecordingStatus>({ active: false, elapsed: 0, downscaled: false, finishing: false });
@@ -67,6 +68,8 @@ class AppState {
     const b = await api.bootstrap();
     this.version = b.version;
     this.isWin11 = b.isWin11;
+    this.platform = b.platform ?? "windows";
+    document.documentElement.dataset.platform = this.platform;
     this.settings = b.settings;
     this.status = b.status;
     this.recording = b.recording;

@@ -221,6 +221,8 @@ export interface GameStat {
 export interface Bootstrap {
   version: string;
   isWin11: boolean;
+  /** Missing on Windows builds before 1.6. */
+  platform?: "windows" | "linux";
   settings: Settings;
   status: RecStatus;
   hotkey: HotkeyStatus;

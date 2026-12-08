@@ -19,6 +19,25 @@ use crate::recorder::encoder::EncoderKind;
 use crate::recorder::Recorder;
 use crate::util;
 
+/// Hardware decoding for re-encodes (FFmpeg picks the GPU API on Linux).
+#[cfg(windows)]
+const HWACCEL: &str = "d3d11va";
+#[cfg(not(windows))]
+const HWACCEL: &str = "auto";
+
+/// Puts a new file on the clipboard, ready to paste into a chat.
+fn copy_to_clipboard(app: &AppHandle, path: &Path) {
+    #[cfg(windows)]
+    if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+        let _ = util::copy_file_to_clipboard(h, path);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        let _ = util::copy_files_to_clipboard(&[path.to_path_buf()]);
+    }
+}
+
 /// Discord's upload limit without Nitro is 10 MB; aim a little under it.
 pub const DISCORD_BYTES: u64 = 10 * 1000 * 1000;
 const AUDIO_KBPS: u32 = 96;
@@ -54,7 +73,7 @@ fn plan(limit: u64, secs: f64, src_h: u32, src_fps: f64, factor: f64) -> Result<
 fn encode_args(src: &Path, out: &Path, kind: EncoderKind, hw: bool, p: &Plan, audio_track: Option<usize>) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"].iter().map(|s| s.to_string()).collect();
     if hw {
-        a.extend(["-hwaccel".into(), "d3d11va".into()]);
+        a.extend(["-hwaccel".into(), HWACCEL.into()]);
     }
     a.extend(["-i".into(), src.to_string_lossy().into_owned(), "-map".into(), "0:v:0".into()]);
     if let Some(t) = audio_track {
@@ -176,7 +195,7 @@ fn join_encode_args(inputs: &[PathBuf], out: &Path, kind: EncoderKind, hw: bool,
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"].iter().map(|s| s.to_string()).collect();
     for i in inputs {
         if hw {
-            a.extend(["-hwaccel".into(), "d3d11va".into()]);
+            a.extend(["-hwaccel".into(), HWACCEL.into()]);
         }
         a.extend(["-i".into(), i.to_string_lossy().into_owned()]);
     }
@@ -288,9 +307,7 @@ fn finish(
     renamed?;
     library.remember(out);
     if copy {
-        if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
-            let _ = util::copy_file_to_clipboard(h, out);
-        }
+        copy_to_clipboard(app, out);
     }
     library.info(out).ok_or_else(|| "The new clip is unreadable".into())
 }
@@ -338,9 +355,7 @@ pub fn gif(app: &AppHandle, path: &Path, start: f64, end: f64) -> Result<PathBuf
         return Err(format!("Couldn't make the GIF ({})", util::last_lines(&o.stderr, 1)));
     }
     std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
-    if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
-        let _ = util::copy_file_to_clipboard(h, &out);
-    }
+    copy_to_clipboard(app, &out);
     Ok(out)
 }
 
@@ -377,9 +392,7 @@ pub fn frame(app: &AppHandle, path: &Path, t: f64) -> Result<PathBuf, String> {
         let why = util::last_lines(&o.stderr, 1);
         return Err(if why.trim().is_empty() { "Couldn't save the frame".into() } else { format!("Couldn't save the frame ({why})") });
     }
-    if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
-        let _ = util::copy_file_to_clipboard(h, &out);
-    }
+    copy_to_clipboard(app, &out);
     Ok(out)
 }
 

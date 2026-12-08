@@ -174,7 +174,7 @@
     working = false;
     confirmDelete = false;
     selected = [];
-    if (n) app.flash(`Moved ${plural(n)} to the Recycle Bin`);
+    if (n) app.flash(`Moved ${plural(n)} to the ${app.platform === "linux" ? "Trash" : "Recycle Bin"}`);
   }
 
   function key(e: KeyboardEvent) {
@@ -301,7 +301,7 @@
 {#if confirmDelete}
   <Dialog title={`Delete ${plural(selected.length)}?`} onclose={() => !working && (confirmDelete = false)}>
     <p>
-      {plural(selected.length)} ({size(bytes(picked))}) will be moved to the Recycle Bin. You can restore them from there.
+      {plural(selected.length)} ({size(bytes(picked))}) will be moved to the {app.platform === "linux" ? "Trash" : "Recycle Bin"}. You can restore them from there.
     </p>
     {#snippet actions()}
       <button class="btn" onclick={() => (confirmDelete = false)} disabled={working} data-autofocus>Cancel</button>

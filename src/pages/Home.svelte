@@ -45,7 +45,7 @@
   /** Under 10 GB free, or under 5% of the drive: worth a warning. */
   const lowDisk = $derived(!!disk && (disk.free < 10e9 || disk.free < disk.total * 0.05));
   const folderName = $derived(
-    app.outputDir === app.downloadsDir ? "Downloads" : (app.outputDir.split(/[\\/]/).filter(Boolean).pop() ?? "your folder"),
+    app.outputDir === app.downloadsDir && app.platform === "windows" ? "Downloads" : (app.outputDir.split(/[\\/]/).filter(Boolean).pop() ?? "your folder"),
   );
 
   const headline = $derived(
@@ -235,6 +235,8 @@
     </div>
   </section>
 
+  <!-- Recording and streaming are Windows-only for now. -->
+  {#if app.platform !== "linux"}
   <section class="card actions">
     <div class="act">
       <div class="act-text">
@@ -276,6 +278,7 @@
       {/if}
     </div>
   </section>
+  {/if}
 
   {#if lowDisk && disk}
     <div class="card low-disk" role="status">

@@ -80,7 +80,7 @@
       await api.remove(c.path);
       app.clipDeleted(c.path);
       app.deleting = null;
-      app.flash("Moved to the Recycle Bin");
+      app.flash(app.platform === "linux" ? "Moved to the Trash" : "Moved to the Recycle Bin");
     } catch (e) {
       app.flash(errText(e), "error");
     } finally {
@@ -131,7 +131,7 @@
 {#if app.deleting}
   <Dialog title="Delete this clip?" onclose={() => (app.deleting = null)}>
     <p>
-      <strong class="fname">{app.deleting.name}</strong> ({size(app.deleting.size)}) will be moved to the Recycle Bin. You can
+      <strong class="fname">{app.deleting.name}</strong> ({size(app.deleting.size)}) will be moved to the {app.platform === "linux" ? "Trash" : "Recycle Bin"}. You can
       restore it from there.
     </p>
     {#snippet actions()}

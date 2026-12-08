@@ -32,9 +32,12 @@ pub fn init() {
         }
         Err(e) => eprintln!("logger init failed: {e}"),
     }
+    #[cfg(windows)]
     log::info!(
         "Glint {} starting (Windows build {})",
         env!("CARGO_PKG_VERSION"),
         crate::util::windows_build()
     );
+    #[cfg(not(windows))]
+    log::info!("Glint {} starting ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
 }

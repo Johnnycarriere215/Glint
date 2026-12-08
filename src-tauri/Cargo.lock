@@ -1336,6 +1336,7 @@ version = "1.5.0"
 dependencies = [
  "chrono",
  "flexi_logger",
+ "libc",
  "log",
  "parking_lot",
  "serde",
