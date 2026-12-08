@@ -109,7 +109,8 @@ fn save(app: &AppHandle, when: chrono::DateTime<chrono::Local>, secs: Option<u32
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("Couldn't create {}: {e}", out_dir.display()))?;
     let saver = app.state::<Saver>();
     let out = saver.reserve(&out_dir, &settings.clip_stem(when, game));
-    let r = finalize(&replay, &out, &tracks, game);
+    let vol = Volumes { desktop: settings.desktop_volume, mic: settings.mic_volume };
+    let r = finalize(&replay, &out, &tracks, game, vol);
     saver.release(&out);
     let _ = std::fs::remove_file(&replay);
     r?;
@@ -119,11 +120,48 @@ fn save(app: &AppHandle, when: chrono::DateTime<chrono::Local>, secs: Option<u32
 }
 
 /// Stream-copies gpu-screen-recorder's file to `out` with Glint's metadata.
-fn finalize(src: &Path, out: &Path, tracks: &[String], game: Option<&str>) -> Result<(), String> {
+/// The Settings volume sliders (1.0 = as recorded, up to 2.0).
+#[derive(Clone, Copy)]
+pub struct Volumes {
+    pub desktop: f32,
+    pub mic: f32,
+}
+
+/// `-map`/codec arguments: a plain stream copy, or (when a volume slider isn't at 100 %)
+/// the video copied and the audio rebuilt with those volumes. gpu-screen-recorder can't set
+/// per-source volume, so it's applied here; "Mixed" is re-mixed from the adjusted tracks.
+fn stream_args(tracks: &[String], vol: Volumes) -> Vec<String> {
+    let changed = |v: f32| (v - 1.0).abs() > 0.005;
+    let vf = |v: f32| format!("volume={v:.3}");
+    let names: Vec<&str> = tracks.iter().map(|t| t.as_str()).collect();
+    let mut a: Vec<String> = Vec::new();
+    let mut push = |xs: &[&str]| a.extend(xs.iter().map(|s| s.to_string()));
+    match names.as_slice() {
+        ["Mixed", "Desktop", "Microphone"] if changed(vol.desktop) || changed(vol.mic) => {
+            let fc = format!(
+                "[0:a:1]{},asplit=2[d1][d2];[0:a:2]{},asplit=2[m1][m2];[d1][m1]amix=inputs=2:normalize=0:duration=longest[mix]",
+                vf(vol.desktop),
+                vf(vol.mic)
+            );
+            push(&["-filter_complex", &fc, "-map", "0:v", "-map", "[mix]", "-map", "[d2]", "-map", "[m2]"]);
+        }
+        ["Desktop"] if changed(vol.desktop) => push(&["-map", "0", "-filter:a:0", &vf(vol.desktop)]),
+        ["Microphone"] if changed(vol.mic) => push(&["-map", "0", "-filter:a:0", &vf(vol.mic)]),
+        _ => {
+            push(&["-map", "0", "-c", "copy"]);
+            return a;
+        }
+    }
+    push(&["-c:v", "copy", "-c:a", "aac", "-b:a", "160k"]);
+    a
+}
+
+fn finalize(src: &Path, out: &Path, tracks: &[String], game: Option<&str>, vol: Volumes) -> Result<(), String> {
     let part = out.with_file_name(format!(".{}.part", out.file_name().unwrap_or_default().to_string_lossy()));
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].iter().map(|s| s.to_string()).collect();
     a.push(src.to_string_lossy().into_owned());
-    a.extend(["-map", "0", "-c", "copy", "-metadata:s:v:0", "handler_name=Glint Video"].iter().map(|s| s.to_string()));
+    a.extend(stream_args(tracks, vol));
+    a.extend(["-metadata:s:v:0", "handler_name=Glint Video"].iter().map(|s| s.to_string()));
     for (i, name) in tracks.iter().enumerate() {
         a.extend([format!("-metadata:s:a:{i}"), format!("title={name}")]);
         a.extend([format!("-metadata:s:a:{i}"), format!("handler_name={name}")]);
@@ -276,4 +314,29 @@ fn video_args(k: EncoderKind, q: Quality) -> Vec<String> {
     let mut v = v;
     v.extend(["-pix_fmt".into(), "yuv420p".into()]);
     v
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::{stream_args, Volumes};
+
+    fn t(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn copies_at_full_volume() {
+        let a = stream_args(&t(&["Mixed", "Desktop", "Microphone"]), Volumes { desktop: 1.0, mic: 1.0 });
+        assert_eq!(a, t(&["-map", "0", "-c", "copy"]));
+    }
+
+    #[test]
+    fn remixes_when_a_slider_moved() {
+        let a = stream_args(&t(&["Mixed", "Desktop", "Microphone"]), Volumes { desktop: 1.0, mic: 0.5 });
+        let fc = &a[a.iter().position(|x| x == "-filter_complex").unwrap() + 1];
+        assert!(fc.contains("[0:a:2]volume=0.500"), "{fc}");
+        assert!(a.ends_with(&t(&["-c:v", "copy", "-c:a", "aac", "-b:a", "160k"])));
+        let one = stream_args(&t(&["Desktop"]), Volumes { desktop: 1.5, mic: 1.0 });
+        assert!(one.contains(&"volume=1.500".to_string()));
+    }
 }

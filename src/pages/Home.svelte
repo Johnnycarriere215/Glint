@@ -193,6 +193,7 @@
         >
           {#if s.micAudio}<Mic size={12} />{:else}<MicOff size={12} />{/if}Mic
         </button>
+        {#if app.platform !== "linux"}
         <button
           class="chip toggle"
           class:off={!s.webcam}
@@ -205,6 +206,7 @@
         >
           {#if s.webcam}<Camera size={12} />{:else}<CameraOff size={12} />{/if}Webcam
         </button>
+        {/if}
       </div>
     </div>
 

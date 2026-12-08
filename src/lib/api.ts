@@ -227,6 +227,14 @@ export interface Bootstrap {
   playbackProblem?: string | null;
   /** Linux: loopback URL prefix the Player streams clips from. */
   mediaBase?: string | null;
+  /** Linux: Glint binds its shortcuts in the compositor (Hyprland). */
+  compositorBinds?: boolean;
+  /** False on window managers without minimize (tiling Hyprland). */
+  canMinimize?: boolean;
+  /** Shortcut actions this platform supports (all when missing). */
+  bindActions?: BindAction[];
+  /** Linux: false when no default video player is set up. */
+  canOpenExternally?: boolean;
   settings: Settings;
   status: RecStatus;
   hotkey: HotkeyStatus;

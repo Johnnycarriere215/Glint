@@ -358,7 +358,7 @@
       </span>
     </div>
     <div class="acts">
-      <button class="icon-btn" title="Open in your video player" aria-label="Open" onclick={() => api.open(clip.path)}><ExternalLink size={16} /></button>
+      {#if app.canOpenExternally}<button class="icon-btn" title="Open in your video player" aria-label="Open" onclick={() => api.open(clip.path)}><ExternalLink size={16} /></button>{/if}
       <button
         class="icon-btn"
         title="Copy the clip, then paste it into a chat or folder"
@@ -396,7 +396,11 @@
       <!-- Opening a <video> without the GStreamer parts crashes the webview. -->
       <div class="noplay">
         <p class="muted">{app.playbackProblem}</p>
-        <button class="btn" onclick={() => api.open(clip.path)}><ExternalLink size={14} />Open in video player</button>
+        {#if app.canOpenExternally}
+          <button class="btn" onclick={() => api.open(clip.path)}><ExternalLink size={14} />Open in video player</button>
+        {:else}
+          <p class="caption faint">No video player is installed to open it outside Glint either.</p>
+        {/if}
       </div>
     {:else if src}
       <!-- svelte-ignore a11y_media_has_caption -->

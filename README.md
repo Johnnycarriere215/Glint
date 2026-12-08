@@ -151,7 +151,8 @@ npx tauri build
 scripts/install-linux.sh   # ~/.local/bin/glint + a .desktop entry
 ```
 
-Bind the save key in your compositor, for example in Hyprland: `bind = , F8, exec, glint --save`.
+On Hyprland, Glint adds its shortcuts itself while it runs (F8 saves by default; change it in
+Settings > Hotkeys). On other Wayland desktops, bind a key to `glint --save` in the desktop's settings.
 
 ## License
 

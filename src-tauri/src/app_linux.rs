@@ -3,22 +3,28 @@
 // The replay buffer is gpu-screen-recorder (`linux/recorder.rs`); the save key
 // is a compositor bind that runs `glint --save` (`linux/ipc.rs`), because
 // Wayland doesn't let apps grab global keys. Settings, the library and
-// exports are shared with Windows. Recordings, streaming, the webcam overlay,
-// the crosshair and play time are Windows-only for now: their commands answer
-// with "not on Linux yet" so the UI stays usable.
+// exports are shared with Windows. Shortcuts become Hyprland binds
+// (`linux/hotkeys.rs`). Recordings, streaming, the webcam overlay and the
+// crosshair are Windows-only for now: the UI hides them on Linux, and their
+// commands answer with "not on Linux yet".
 
 mod export;
 mod library;
 mod logging;
+mod playtime;
 mod settings;
 #[path = "linux/clip.rs"]
 mod clip;
 #[path = "linux/game.rs"]
 mod game;
+#[path = "linux/hotkeys.rs"]
+mod hotkeys;
 #[path = "linux/ipc.rs"]
 mod ipc;
 #[path = "linux/media.rs"]
 mod media;
+#[path = "linux/meters.rs"]
+mod meters;
 #[path = "linux/recorder.rs"]
 mod recorder;
 #[path = "linux/sound.rs"]
@@ -42,6 +48,7 @@ use tauri_plugin_opener::OpenerExt;
 use library::{ClipInfo, Library, Mp4Info};
 use recorder::encoder::EncoderKind;
 use recorder::monitors::MonitorInfo;
+use playtime::{PlayTime, PlayingStatus};
 use recorder::{RecStatus, Recorder};
 use settings::{Settings, SettingsStore};
 
@@ -63,7 +70,7 @@ struct BindStatus {
     error: Option<String>,
 }
 
-/// The save key is bound in the compositor, so it always "works" from Glint's side.
+/// Whether each shortcut is bound in the compositor (see linux/hotkeys.rs).
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct HotkeyStatus {
@@ -73,12 +80,22 @@ struct HotkeyStatus {
     binds: Vec<BindStatus>,
 }
 
-fn hotkey_status(s: &Settings) -> HotkeyStatus {
+fn hotkey_status(app: &AppHandle) -> HotkeyStatus {
+    let s = app.state::<SettingsStore>().get();
+    let hk = app.state::<hotkeys::Hotkeys>();
+    let main = hk.error_for(&s.hotkey);
     HotkeyStatus {
         accelerator: s.hotkey.clone(),
-        ok: true,
-        error: None,
-        binds: s.keybinds.iter().map(|b| BindStatus { accel: b.accel.clone(), ok: true, error: None }).collect(),
+        ok: main.is_none(),
+        error: main,
+        binds: s
+            .keybinds
+            .iter()
+            .map(|b| {
+                let e = hk.error_for(&b.accel);
+                BindStatus { accel: b.accel.clone(), ok: e.is_none(), error: e }
+            })
+            .collect(),
     }
 }
 
@@ -107,14 +124,26 @@ fn stream_off() -> StreamStatus {
     StreamStatus { state: "off", elapsed: 0.0, kbps: 0.0, dropped: 0, error: None, service: String::new(), key_set: false }
 }
 
-#[derive(Serialize, Clone, Default)]
-#[serde(rename_all = "camelCase")]
-struct PlayingStatus {
-    game: Option<String>,
-    waiting: bool,
-}
 
 // ------------------------------------------------------------------ app-level actions
+
+/// Pauses or resumes clipping, if it isn't already that way.
+pub fn set_paused(app: &AppHandle, paused: bool) {
+    if app.state::<Arc<Recorder>>().is_paused() != paused {
+        toggle_pause(app);
+    }
+}
+
+/// Turns the microphone track on or off (a shortcut action).
+pub fn toggle_mic(app: &AppHandle) {
+    let on = !app.state::<SettingsStore>().get().mic_audio;
+    let _ = update_settings(app.clone(), serde_json::json!({ "micAudio": on }));
+    toast::show_message(
+        app,
+        if on { "Microphone on" } else { "Microphone muted" },
+        if on { "Clips include your mic again." } else { "Clips won't include your mic until you turn it back on." },
+    );
+}
 
 pub fn toggle_pause(app: &AppHandle) {
     let rec = app.state::<Arc<Recorder>>();
@@ -201,6 +230,14 @@ struct Bootstrap {
     playback_problem: Option<String>,
     /// Loopback URL prefix the Player streams clips from (see linux/media.rs).
     media_base: Option<String>,
+    /// Glint binds its shortcuts itself (Hyprland); otherwise the desktop must.
+    compositor_binds: bool,
+    /// The window manager has a minimize (tiling Hyprland doesn't).
+    can_minimize: bool,
+    /// An app can open clips outside Glint (a default video player is set up).
+    can_open_externally: bool,
+    /// Shortcut actions that work here.
+    bind_actions: &'static [&'static str],
     settings: Settings,
     status: RecStatus,
     hotkey: HotkeyStatus,
@@ -270,9 +307,13 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         platform: "linux",
         playback_problem: tauri::async_runtime::spawn_blocking(playback_problem).await.unwrap_or(None),
         media_base: media::base(),
+        compositor_binds: hotkeys::available(),
+        can_minimize: !hotkeys::available(),
+        bind_actions: hotkeys::ACTIONS,
+        can_open_externally: tauri::async_runtime::spawn_blocking(video_player).await.ok().flatten().is_some(),
         encoders: encoder_options(),
         output_dir: s.output_dir().to_string_lossy().into_owned(),
-        hotkey: hotkey_status(&s),
+        hotkey: hotkey_status(&app),
         settings: s,
         status: app.state::<Arc<Recorder>>().status(),
         monitors,
@@ -284,7 +325,7 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         dark: window::resolved_dark(&app),
         recording: RecordingStatus::default(),
         stream: stream_off(),
-        playing: PlayingStatus::default(),
+        playing: app.state::<Arc<PlayTime>>().status(),
     })
 }
 
@@ -376,7 +417,13 @@ fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings,
         tray::refresh(&app);
     }
     if old.hotkey != new.hotkey || old.keybinds != new.keybinds {
-        let _ = app.emit("hotkey", hotkey_status(&new));
+        app.state::<hotkeys::Hotkeys>().apply(&new);
+        let _ = app.emit("hotkey", hotkey_status(&app));
+    }
+    if old.mic_device != new.mic_device {
+        let m = app.state::<Arc<meters::Meters>>();
+        m.set(&app, false);
+        m.set(&app, app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false));
     }
     let _ = app.emit("settings", &new);
     Ok(new)
@@ -464,9 +511,17 @@ async fn clip_details(app: AppHandle, path: String) -> Result<Mp4Info, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// The desktop's default app for MP4 video, if one is set up.
+fn video_player() -> Option<String> {
+    util::output_of("xdg-mime", &["query", "default", "video/mp4"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 #[tauri::command]
 fn open_clip(app: AppHandle, path: String) -> Result<(), String> {
     let p = ensure_clip(&app, &path)?;
+    if video_player().is_none() {
+        return Err("No video player is installed. Install one (for example mpv or VLC) to open clips outside Glint.".into());
+    }
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -492,13 +547,14 @@ fn copy_clips(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn play_stats() -> Vec<serde_json::Value> {
-    Vec::new()
+fn play_stats(pt: State<'_, Arc<PlayTime>>) -> Vec<playtime::GameStat> {
+    pt.stats()
 }
 
 #[tauri::command]
-fn forget_game(_name: String) -> Vec<serde_json::Value> {
-    Vec::new()
+fn forget_game(pt: State<'_, Arc<PlayTime>>, name: String) -> Vec<playtime::GameStat> {
+    pt.forget(&name);
+    pt.stats()
 }
 
 #[derive(Serialize)]
@@ -599,10 +655,14 @@ async fn trim_clip(app: AppHandle, path: String, start: f64, end: f64, mute_desk
 }
 
 #[tauri::command]
-fn set_meters(_active: bool) {}
+fn set_meters(app: AppHandle, active: bool) {
+    app.state::<Arc<meters::Meters>>().set(&app, active);
+}
 
 #[tauri::command]
-fn suspend_hotkey(_suspended: bool) {}
+fn suspend_hotkey(app: AppHandle, suspended: bool) {
+    std::thread::spawn(move || app.state::<hotkeys::Hotkeys>().suspend(&app, suspended));
+}
 
 #[tauri::command]
 fn toast_done(app: AppHandle) {
@@ -664,6 +724,15 @@ fn sync_autostart(enabled: bool) {
 
 fn shutdown(app: &AppHandle) {
     log::info!("shutting down");
+    if let Some(hk) = app.try_state::<hotkeys::Hotkeys>() {
+        hk.shutdown();
+    }
+    if let Some(m) = app.try_state::<Arc<meters::Meters>>() {
+        m.stop();
+    }
+    if let Some(pt) = app.try_state::<Arc<PlayTime>>() {
+        pt.save();
+    }
     if let Some(rec) = app.try_state::<Arc<Recorder>>() {
         rec.shutdown();
     }
@@ -708,6 +777,9 @@ fn main() {
         .manage(store)
         .manage(Library::new())
         .manage(clip::Saver::new())
+        .manage(hotkeys::Hotkeys::default())
+        .manage(Arc::new(meters::Meters::default()))
+        .manage(Arc::new(PlayTime::load()))
         .setup(move |app| {
             let handle = app.handle().clone();
             let settings = app.state::<SettingsStore>().get();
@@ -722,6 +794,9 @@ fn main() {
             }
             ipc::listen(handle.clone());
             media::start(handle.clone());
+            hotkeys::start(handle.clone());
+            meters::Meters::start(handle.clone());
+            playtime::start(handle.clone());
             sync_autostart(settings.start_with_windows);
 
             if !settings.first_run_done {
@@ -745,6 +820,7 @@ fn main() {
         .on_window_event(|win, ev| {
             if win.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = ev {
+                    log::debug!("main window: close requested (closing to the tray)");
                     api.prevent_close();
                     window::hide_main(win.app_handle());
                 }

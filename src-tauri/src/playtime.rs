@@ -1,7 +1,7 @@
 //! Play time per game, and "clip only while playing".
 //!
 //! Every few seconds a background thread asks [`crate::game::foreground_game`]
-//! what's in front (a few Win32 calls, names cached per exe) and adds the time
+//! what's in front (Win32 calls, or Hyprland's active window on Linux) and adds the time
 //! to that game. Totals and the last 60 days are kept in `playtime.json` in
 //! Glint's own folder; nothing leaves the PC.
 //!
@@ -209,6 +209,13 @@ fn game_mode(app: &AppHandle, pt: &PlayTime, playing: bool, idle: u64) {
 }
 
 /// A recording or a stream needs the capture running.
+#[cfg(not(windows))]
+fn busy(_app: &AppHandle) -> bool {
+    false // Linux has no recordings or streams yet.
+}
+
+/// A recording or a stream needs the capture running.
+#[cfg(windows)]
 fn busy(app: &AppHandle) -> bool {
     app.try_state::<crate::record::Recording>().map(|r| r.is_active()).unwrap_or(false)
         || app.try_state::<crate::stream::Streaming>().map(|s| s.is_on()).unwrap_or(false)

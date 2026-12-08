@@ -92,8 +92,15 @@ impl Library {
         }
     }
 
+    /// Windows paths are case-insensitive and may use either slash; Linux paths are exact.
+    #[cfg(windows)]
     fn fav_key(path: &Path) -> String {
         path.to_string_lossy().replace('/', "\\").to_lowercase()
+    }
+
+    #[cfg(not(windows))]
+    fn fav_key(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
     }
 
     pub fn is_favorite(&self, path: &Path) -> bool {

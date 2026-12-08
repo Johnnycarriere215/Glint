@@ -20,7 +20,8 @@
 
   const items = (c: ClipInfo): MenuItem[] => [
     { label: "Play in Glint", icon: Play, run: () => (app.playing = c) },
-    { label: "Open", icon: ExternalLink, run: () => run(() => api.open(c.path)) },
+    // Hidden when no video player is installed (Linux), since it would have nothing to open with.
+    ...(app.canOpenExternally ? [{ label: "Open", icon: ExternalLink, run: () => run(() => api.open(c.path)) }] : []),
     { label: "Copy", icon: Copy, run: () => copyClip(c) },
     { label: "Shrink for Discord", icon: Minimize2, run: () => app.shrinkForDiscord(c) },
     { label: c.favorite ? "Remove from favourites" : "Add to favourites", icon: Star, run: () => app.toggleFavorite(c) },

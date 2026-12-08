@@ -51,8 +51,7 @@ command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -qtf "$pref
 cat <<EOF
 Installed Glint to $prefix/bin/glint.
 
-Wayland apps can't grab global keys, so bind the save key in your compositor:
-  Hyprland (hyprland.conf):  bind = , F8, exec, $prefix/bin/glint --save
-  Hyprland (Lua config):     hl.bind("F8", hl.dsp.exec_cmd("$prefix/bin/glint --save"))
-Other commands: glint --save 15 (last 15 s), --show, --library, --toggle-pause, --quit.
+On Hyprland, Glint adds its shortcuts (F8 = save by default) as Hyprland binds while it
+runs; change them in Settings > Hotkeys. Elsewhere, bind keys to these commands yourself:
+  glint --save (or --save 15 for the last 15 s), --toggle-pause, --toggle-mic, --show, --library, --quit.
 EOF

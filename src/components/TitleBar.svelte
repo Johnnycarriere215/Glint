@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
+  import { app } from "../lib/state.svelte";
   import logo from "../assets/logo.svg";
   import Minus from "@lucide/svelte/icons/minus";
   import X from "@lucide/svelte/icons/x";
@@ -12,9 +13,11 @@
   </div>
   <div class="drag" data-tauri-drag-region></div>
   <div class="controls">
-    <button class="wc" title="Minimize" aria-label="Minimize" onclick={() => api.minimize()}>
-      <Minus size={16} strokeWidth={1.5} />
-    </button>
+    {#if app.canMinimize}
+      <button class="wc" title="Minimize" aria-label="Minimize" onclick={() => api.minimize()}>
+        <Minus size={16} strokeWidth={1.5} />
+      </button>
+    {/if}
     <button class="wc close" title="Close to tray" aria-label="Close to tray" onclick={() => api.hide()}>
       <X size={16} strokeWidth={1.5} />
     </button>

@@ -28,6 +28,7 @@ pub fn command_from_args(args: &[String]) -> Option<String> {
             "--show" => return Some("show".into()),
             "--library" => return Some("library".into()),
             "--toggle-pause" => return Some("pause".into()),
+            "--toggle-mic" => return Some("mic".into()),
             "--quit" => return Some("quit".into()),
             _ => {}
         }
@@ -102,6 +103,11 @@ fn handle(app: &AppHandle, cmd: &str) -> String {
             std::thread::spawn(move || crate::toggle_pause_with_notice(&a));
             "ok".into()
         }
+        "mic" => {
+            let a = app.clone();
+            std::thread::spawn(move || crate::toggle_mic(&a));
+            "ok".into()
+        }
         "quit" => {
             log::info!("quit requested over the control socket");
             app.exit(0);
@@ -123,6 +129,7 @@ mod tests {
     fn parses_launch_flags() {
         assert_eq!(command_from_args(&a(&["glint", "--save"])).as_deref(), Some("save"));
         assert_eq!(command_from_args(&a(&["glint", "--save", "15"])).as_deref(), Some("save 15"));
+        assert_eq!(command_from_args(&a(&["glint", "--toggle-mic"])).as_deref(), Some("mic"));
         assert_eq!(command_from_args(&a(&["glint", "--quit"])).as_deref(), Some("quit"));
         assert_eq!(command_from_args(&a(&["glint", "--autostart"])), None);
     }

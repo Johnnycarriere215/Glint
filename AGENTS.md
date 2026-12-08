@@ -110,13 +110,24 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
   CBR). A save sends `save-replay` (with `seconds` for shorter keybinds) over its `-ipc`
   socket; the reply is the file it wrote. `linux/clip.rs` stream-copies that into the clips
   folder with Glint's name, track titles (Mixed / Desktop / Microphone) and game tag.
-- **Save key:** Wayland has no global key grabs. The compositor binds the key to
-  `glint --save`, which writes `save` to `$XDG_RUNTIME_DIR/glint.sock` and exits.
-  `glint --show`, `--library`, `--toggle-pause`, `--quit` work the same way.
+- **Shortcuts:** Wayland has no global key grabs. `linux/hotkeys.rs` turns the Settings
+  shortcuts into Hyprland binds (`hyprctl eval 'hl.bind(...)'`) that run `glint --save` (or
+  `--toggle-pause`, `--toggle-mic`, `--show`, `--library`); those write to
+  `$XDG_RUNTIME_DIR/glint.sock` and exit. Binds are replaced when shortcuts change, lifted
+  while a new key is recorded, re-added after a Hyprland config reload (socket2
+  `configreloaded`), removed on quit. A key Hyprland already binds is reported as taken.
+  Other compositors: Settings says to bind the commands in the desktop's own settings.
 - **Folders:** settings in `~/.config/glint`, data/logs in `~/.local/share/glint`, clips in
   `~/Videos/Glint` by default. `GLINT_PROFILE=dev` gives separate folders and sockets.
+- **Also on Linux:** play time and "Clip only while playing" (shared `playtime.rs`, game =
+  Steam app or fullscreen window from `hyprctl activewindow`), Settings level meters
+  (`linux/meters.rs`, two `parec` captures while Settings is open), and the volume sliders
+  (applied when a clip is saved: the audio is re-encoded and "Mixed" re-mixed, `clip.rs`).
 - **Not on Linux yet:** recordings, streaming, webcam overlay, layout editor, crosshair,
-  screenshots, play time, per-source volume. Their commands answer with an error.
+  screenshots. The UI hides them on Linux (`app.platform`); their commands answer with an
+  error, and shortcuts using those actions show "not available on Linux yet".
+- **Window manager:** no minimize button on Hyprland (`canMinimize`); "Open" is hidden when
+  no default video player is set up (`canOpenExternally`).
 - **Build:** needs `webkit2gtk-4.1`, `gpu-screen-recorder`, `ffmpeg`, `wl-clipboard` and
   `libnotify`. The Player needs `gst-plugins-good` + `gst-libav`: without an audio sink and
   `qtdemux`, WebKit's web process crashes when a `<video>` loads and the window stops
