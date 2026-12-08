@@ -143,7 +143,7 @@ npm run tauri build  # make the installer
 ```
 
 On Linux (Wayland), Glint records with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/)'s
-replay buffer. Install `webkit2gtk-4.1 xdotool gpu-screen-recorder ffmpeg wl-clipboard libnotify`, then:
+replay buffer. Install `webkit2gtk-4.1 gst-plugins-good gst-libav gpu-screen-recorder ffmpeg wl-clipboard libnotify`, then:
 
 ```bash
 npm install

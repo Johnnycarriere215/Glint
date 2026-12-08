@@ -392,6 +392,12 @@
   <div class="stage">
     {#if loadErr}
       <p class="muted">{loadErr}</p>
+    {:else if app.playbackProblem}
+      <!-- Opening a <video> without the GStreamer parts crashes the webview. -->
+      <div class="noplay">
+        <p class="muted">{app.playbackProblem}</p>
+        <button class="btn" onclick={() => api.open(clip.path)}><ExternalLink size={14} />Open in video player</button>
+      </div>
     {:else if src}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video
@@ -588,6 +594,14 @@
     min-height: 0;
     display: grid;
     place-items: center;
+  }
+
+  .noplay {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    max-width: 420px;
+    text-align: center;
   }
 
   video {

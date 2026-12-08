@@ -223,6 +223,8 @@ export interface Bootstrap {
   isWin11: boolean;
   /** Missing on Windows builds before 1.6. */
   platform?: "windows" | "linux";
+  /** Linux: why clips can't play inside Glint (missing GStreamer plugins). */
+  playbackProblem?: string | null;
   settings: Settings;
   status: RecStatus;
   hotkey: HotkeyStatus;

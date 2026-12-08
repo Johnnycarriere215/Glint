@@ -117,8 +117,11 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
   `~/Videos/Glint` by default. `GLINT_PROFILE=dev` gives separate folders and sockets.
 - **Not on Linux yet:** recordings, streaming, webcam overlay, layout editor, crosshair,
   screenshots, play time, per-source volume. Their commands answer with an error.
-- **Build:** needs `webkit2gtk-4.1`, `xdotool` (libxdo), `gpu-screen-recorder`, `ffmpeg`,
-  `wl-clipboard` and `libnotify`. `npx tauri build` (bundling is off in
+- **Build:** needs `webkit2gtk-4.1`, `gpu-screen-recorder`, `ffmpeg`, `wl-clipboard` and
+  `libnotify`. The Player needs `gst-plugins-good` + `gst-libav`: without an audio sink and
+  `qtdemux`, WebKit's web process crashes when a `<video>` loads and the window stops
+  responding, so `playback_problem()` checks for them and the Player offers the external
+  player instead. `npx tauri build` (bundling is off in
   `tauri.linux.conf.json`), then `scripts/install-linux.sh` installs to `~/.local`.
 
 ## Rules (never break these)

@@ -2,7 +2,8 @@
 # Installs a built Glint for the current user (no root):
 #   ~/.local/bin/glint, its icons and ~/.local/share/applications/glint.desktop.
 # Build first:  npm install && npx tauri build   (or: cargo tauri build)
-# Needs at run time: gpu-screen-recorder, ffmpeg, wl-clipboard, libnotify (notify-send).
+# Needs at run time: gpu-screen-recorder, ffmpeg, wl-clipboard, libnotify (notify-send),
+# and gst-plugins-good + gst-libav to play clips inside Glint.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

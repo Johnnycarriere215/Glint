@@ -143,6 +143,42 @@ fn ensure_clip(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// WebKitGTK plays `<video>` through GStreamer. Without a demuxer, decoders and
+/// an audio sink its web process crashes when a clip opens (the window then
+/// stops responding), so the Player only shows video when these are present.
+fn playback_problem() -> Option<String> {
+    let has = |e: &str| {
+        std::process::Command::new("gst-inspect-1.0")
+            .args(["--exists", e])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    let mut missing = Vec::new();
+    for (elements, pkg) in [
+        (&["qtdemux"][..], "gst-plugins-good"),
+        (&["autoaudiosink"][..], "gst-plugins-good"),
+        (&["avdec_h264", "nvh264dec", "vah264dec", "openh264dec"][..], "gst-libav"),
+        (&["avdec_aac", "fdkaacdec", "faad"][..], "gst-libav"),
+    ] {
+        if !elements.iter().any(|e| has(e)) && !missing.contains(&pkg) {
+            missing.push(pkg);
+        }
+    }
+    if missing.is_empty() {
+        None
+    } else {
+        log::warn!("clip playback disabled: missing GStreamer packages {missing:?}");
+        Some(format!(
+            "Glint can't play clips here until {} is installed (sudo pacman -S {}). Your clips are fine: open them in your video player.",
+            missing.join(" and "),
+            missing.join(" ")
+        ))
+    }
+}
+
 // ------------------------------------------------------------------ commands
 
 #[derive(Serialize)]
@@ -159,6 +195,8 @@ struct Bootstrap {
     version: &'static str,
     is_win11: bool,
     platform: &'static str,
+    /// Why clips can't play inside Glint (missing GStreamer parts), if they can't.
+    playback_problem: Option<String>,
     settings: Settings,
     status: RecStatus,
     hotkey: HotkeyStatus,
@@ -226,6 +264,7 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         version: env!("CARGO_PKG_VERSION"),
         is_win11: false,
         platform: "linux",
+        playback_problem: tauri::async_runtime::spawn_blocking(playback_problem).await.unwrap_or(None),
         encoders: encoder_options(),
         output_dir: s.output_dir().to_string_lossy().into_owned(),
         hotkey: hotkey_status(&s),
