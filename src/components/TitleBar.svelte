@@ -78,4 +78,14 @@
   .wc:active {
     opacity: 0.85;
   }
+
+  @media (max-width: 760px) {
+    .brand {
+      padding-left: 0;
+      justify-content: center;
+    }
+    .brand span {
+      display: none;
+    }
+  }
 </style>

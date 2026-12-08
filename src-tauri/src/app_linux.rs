@@ -17,6 +17,8 @@ mod clip;
 mod game;
 #[path = "linux/ipc.rs"]
 mod ipc;
+#[path = "linux/media.rs"]
+mod media;
 #[path = "linux/recorder.rs"]
 mod recorder;
 #[path = "linux/sound.rs"]
@@ -197,6 +199,8 @@ struct Bootstrap {
     platform: &'static str,
     /// Why clips can't play inside Glint (missing GStreamer parts), if they can't.
     playback_problem: Option<String>,
+    /// Loopback URL prefix the Player streams clips from (see linux/media.rs).
+    media_base: Option<String>,
     settings: Settings,
     status: RecStatus,
     hotkey: HotkeyStatus,
@@ -265,6 +269,7 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         is_win11: false,
         platform: "linux",
         playback_problem: tauri::async_runtime::spawn_blocking(playback_problem).await.unwrap_or(None),
+        media_base: media::base(),
         encoders: encoder_options(),
         output_dir: s.output_dir().to_string_lossy().into_owned(),
         hotkey: hotkey_status(&s),
@@ -716,6 +721,7 @@ fn main() {
                 log::warn!("tray: {e}");
             }
             ipc::listen(handle.clone());
+            media::start(handle.clone());
             sync_autostart(settings.start_with_windows);
 
             if !settings.first_run_done {

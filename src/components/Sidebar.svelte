@@ -41,6 +41,7 @@
         class="item"
         class:active={app.route === it.id}
         aria-current={app.route === it.id ? "page" : undefined}
+        title={it.label}
         onclick={() => app.go(it.id)}
       >
         <it.icon size={16} strokeWidth={1.75} />
@@ -190,5 +191,25 @@
   .rec:hover:not(:disabled) .rec-action,
   .rec:focus-visible .rec-action {
     opacity: 1;
+  }
+
+  /* Icon-only when the window is narrow (see --sidebar-w in app.css). */
+  @media (max-width: 760px) {
+    .sidebar {
+      padding: 8px 8px 16px;
+    }
+    .item {
+      justify-content: center;
+      padding: 0;
+    }
+    .item > span,
+    .rec-label,
+    .rec-action {
+      display: none;
+    }
+    .rec {
+      justify-content: center;
+      padding: 0;
+    }
   }
 </style>

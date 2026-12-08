@@ -94,6 +94,12 @@
     scrollbar-gutter: stable;
   }
 
+  @media (max-width: 760px) {
+    .page {
+      padding: 20px 16px 32px;
+    }
+  }
+
   .boot-error {
     display: flex;
     gap: 12px;

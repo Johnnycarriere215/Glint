@@ -914,6 +914,7 @@
 
   .jump {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
   }
 

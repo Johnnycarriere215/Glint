@@ -25,6 +25,8 @@ class AppState {
   platform = $state<"windows" | "linux">("windows");
   /** Set when the webview can't play clips (Linux without GStreamer plugins). */
   playbackProblem = $state<string | null>(null);
+  /** Linux: clips play from this loopback prefix (WebKitGTK can't stream asset://). */
+  mediaBase = $state<string | null>(null);
   settings = $state<Settings | null>(null);
   status = $state<RecStatus | null>(null);
   recording = $state<RecordingStatus>({ active: false, elapsed: 0, downscaled: false, finishing: false });
@@ -72,6 +74,7 @@ class AppState {
     this.isWin11 = b.isWin11;
     this.platform = b.platform ?? "windows";
     this.playbackProblem = b.playbackProblem ?? null;
+    this.mediaBase = b.mediaBase ?? null;
     document.documentElement.dataset.platform = this.platform;
     this.settings = b.settings;
     this.status = b.status;

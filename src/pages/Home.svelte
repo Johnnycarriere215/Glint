@@ -589,4 +589,21 @@
     background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--border);
   }
+
+  @media (max-width: 820px) {
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+    }
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 560px) {
+    .grid,
+    .actions {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 </style>

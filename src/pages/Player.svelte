@@ -68,7 +68,7 @@
       .details(clip.path)
       .then((d) => {
         info = d;
-        src = fileUrl(clip.path);
+        src = app.mediaBase ? app.mediaBase + encodeURIComponent(clip.path) : fileUrl(clip.path);
       })
       .catch((e) => (loadErr = errText(e)));
     api

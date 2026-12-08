@@ -433,3 +433,10 @@ textarea {
     fill 200ms ease-out,
     box-shadow 200ms ease-out !important;
 }
+
+/* Narrow windows (Hyprland tiles, split screens): icon-only sidebar, tighter pages. */
+@media (max-width: 760px) {
+  :root {
+    --sidebar-w: 60px;
+  }
+}

@@ -225,6 +225,8 @@ export interface Bootstrap {
   platform?: "windows" | "linux";
   /** Linux: why clips can't play inside Glint (missing GStreamer plugins). */
   playbackProblem?: string | null;
+  /** Linux: loopback URL prefix the Player streams clips from. */
+  mediaBase?: string | null;
   settings: Settings;
   status: RecStatus;
   hotkey: HotkeyStatus;
