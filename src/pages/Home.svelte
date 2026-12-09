@@ -316,7 +316,7 @@
         <div>
           <p class="heading">No clips yet</p>
           <p class="muted">
-            When something great happens, press {app.hotkey.accelerator}. Your clip lands in {folderName} in about a second.
+            When something great happens, press your shortcut and the clip lands in {folderName} in about a second.
           </p>
         </div>
         <button class="btn sm" onclick={() => api.openFolder()}><FolderOpen size={14} />Open folder</button>
@@ -582,11 +582,13 @@
     margin-top: 4px;
   }
 
+  /* Grows with the shortcut: "Ctrl Shift F12" is three keycaps wide. */
   .empty-art {
     display: grid;
     place-items: center;
-    width: 72px;
+    min-width: 72px;
     height: 72px;
+    padding: 0 16px;
     border-radius: 16px;
     background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--border);
@@ -599,6 +601,14 @@
     }
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .empty {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: start;
+      gap: 16px;
     }
   }
 
