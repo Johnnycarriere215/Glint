@@ -6,8 +6,10 @@
 //! reaches this instance over the control socket. Binds are replaced whenever
 //! the shortcuts change, re-added after Hyprland reloads its config (runtime
 //! binds don't survive a reload), lifted while the user records a new key, and
-//! removed when Glint quits. A key Hyprland already uses for something else is
-//! reported as taken instead of being doubled up.
+//! removed when Glint quits. Binds carry Glint's description, so ones left behind
+//! by an instance that didn't quit cleanly are replaced, not mistaken for the
+//! user's. A key Hyprland already uses for something else is reported as taken
+//! instead of being doubled up.
 //!
 //! On other compositors nothing is bound and Settings says how to bind the
 //! command in the desktop's own keyboard settings.
@@ -128,6 +130,14 @@ fn command(args: &str) -> String {
     }
 }
 
+/// Description on this instance's binds (per profile, so a dev build doesn't take the installed one's).
+fn tag() -> String {
+    match util::profile() {
+        Some(p) => format!("glint:{p}"),
+        None => "glint".into(),
+    }
+}
+
 fn lua_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -145,13 +155,16 @@ fn eval(code: &str) -> Result<(), String> {
     }
 }
 
-/// Keys Hyprland already binds (modmask, lowercase key), from `hyprctl binds -j`.
-fn existing() -> Vec<(u32, String)> {
+/// Keys Hyprland already binds (modmask, lowercase key, description), from `hyprctl binds -j`.
+fn existing() -> Vec<(u32, String, String)> {
     let Some(j) = util::output_of("hyprctl", &["binds", "-j"]) else { return Vec::new() };
     let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(&j) else { return Vec::new() };
     v.iter()
         .filter(|b| b["submap"].as_str().unwrap_or("").is_empty() && !b["mouse"].as_bool().unwrap_or(false))
-        .map(|b| (b["modmask"].as_u64().unwrap_or(0) as u32, b["key"].as_str().unwrap_or("").to_lowercase()))
+        .map(|b| {
+            let desc = b["description"].as_str().unwrap_or("").to_string();
+            (b["modmask"].as_u64().unwrap_or(0) as u32, b["key"].as_str().unwrap_or("").to_lowercase(), desc)
+        })
         .collect()
 }
 
@@ -203,6 +216,7 @@ impl Hotkeys {
             return;
         }
         let taken = existing();
+        let tag = tag();
         let mut bound = Vec::new();
         for (accel, args) in wanted(s) {
             let Some((keys, mask, key)) = to_hypr(&accel) else {
@@ -212,11 +226,23 @@ impl Hotkeys {
             if bound.contains(&keys) {
                 continue;
             }
-            if taken.iter().any(|(m, k)| *m == mask && *k == key.to_lowercase()) {
-                errors.push((accel.clone(), format!("{accel} is already used by a Hyprland key bind.")));
-                continue;
+            match taken.iter().find(|(m, k, _)| *m == mask && *k == key.to_lowercase()) {
+                // Left behind by an earlier run of this Glint: replace it.
+                Some((_, _, d)) if *d == tag => {
+                    let _ = eval(&format!("hl.unbind({})", lua_str(&keys)));
+                }
+                Some(_) => {
+                    errors.push((accel.clone(), format!("{accel} is already used by a Hyprland key bind.")));
+                    continue;
+                }
+                None => {}
             }
-            let code = format!("hl.bind({}, hl.dsp.exec_cmd({}))", lua_str(&keys), lua_str(&command(&args)));
+            let code = format!(
+                "hl.bind({}, hl.dsp.exec_cmd({}), {{ description = {} }})",
+                lua_str(&keys),
+                lua_str(&command(&args)),
+                lua_str(&tag)
+            );
             match eval(&code) {
                 Ok(()) => bound.push(keys),
                 Err(e) => errors.push((accel.clone(), format!("Hyprland refused {accel}: {e}"))),
