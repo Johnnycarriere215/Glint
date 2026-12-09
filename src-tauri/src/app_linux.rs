@@ -766,10 +766,9 @@ fn main() {
     logging::init();
     let launched_by_autostart = args.iter().any(|a| a == "--autostart");
     let store = SettingsStore::load();
-    // WebKitGTK's DMA-BUF renderer shows a blank window on some NVIDIA setups.
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
+    // Keep WebKitGTK's DMA-BUF renderer: without it every video frame is copied through the
+    // CPU and the Player shows ~4 of 60 fps. (A machine where it draws a blank window can
+    // still launch with WEBKIT_DISABLE_DMABUF_RENDERER=1.)
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

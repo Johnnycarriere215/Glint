@@ -126,6 +126,8 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
 - **Not on Linux yet:** recordings, streaming, webcam overlay, layout editor, crosshair,
   screenshots. The UI hides them on Linux (`app.platform`); their commands answer with an
   error, and shortcuts using those actions show "not available on Linux yet".
+- **Rendering:** don't set `WEBKIT_DISABLE_DMABUF_RENDERER`. It forces CPU copies of every
+  frame: the Player dropped to ~4 fps (60 fps clip, one core busy) until it was removed.
 - **Window manager:** no minimize button on Hyprland (`canMinimize`); "Open" is hidden when
   no default video player is set up (`canOpenExternally`).
 - **Build:** needs `webkit2gtk-4.1`, `gpu-screen-recorder`, `ffmpeg`, `wl-clipboard` and
