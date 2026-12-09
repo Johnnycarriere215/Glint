@@ -268,4 +268,10 @@
   .empty .muted {
     max-width: 440px;
   }
+
+  @media (max-width: 760px) {
+    .tiles {
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    }
+  }
 </style>

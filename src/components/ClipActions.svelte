@@ -19,8 +19,10 @@
   const copyClip = (c: ClipInfo) => run(() => api.copy(c.path).then(() => app.flash("Copied. Paste it into a chat or a folder.")));
 
   const items = (c: ClipInfo): MenuItem[] => [
-    { label: "Play in Glint", icon: Play, run: () => (app.playing = c) },
-    { label: "Open", icon: ExternalLink, run: () => run(() => api.open(c.path)) },
+    // Already playing it (the menu was opened on the Player's video): no need to offer it.
+    ...(app.playing?.path === c.path ? [] : [{ label: "Play in Glint", icon: Play, run: () => (app.playing = c) }]),
+    // Hidden when no video player is installed (Linux), since it would have nothing to open with.
+    ...(app.canOpenExternally ? [{ label: "Open", icon: ExternalLink, run: () => run(() => api.open(c.path)) }] : []),
     { label: "Copy", icon: Copy, run: () => copyClip(c) },
     { label: "Shrink for Discord", icon: Minimize2, run: () => app.shrinkForDiscord(c) },
     { label: c.favorite ? "Remove from favourites" : "Add to favourites", icon: Star, run: () => app.toggleFavorite(c) },
@@ -80,7 +82,7 @@
       await api.remove(c.path);
       app.clipDeleted(c.path);
       app.deleting = null;
-      app.flash("Moved to the Recycle Bin");
+      app.flash(app.platform === "linux" ? "Moved to the Trash" : "Moved to the Recycle Bin");
     } catch (e) {
       app.flash(errText(e), "error");
     } finally {
@@ -131,7 +133,7 @@
 {#if app.deleting}
   <Dialog title="Delete this clip?" onclose={() => (app.deleting = null)}>
     <p>
-      <strong class="fname">{app.deleting.name}</strong> ({size(app.deleting.size)}) will be moved to the Recycle Bin. You can
+      <strong class="fname">{app.deleting.name}</strong> ({size(app.deleting.size)}) will be moved to the {app.platform === "linux" ? "Trash" : "Recycle Bin"}. You can
       restore it from there.
     </p>
     {#snippet actions()}

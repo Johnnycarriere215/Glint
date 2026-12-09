@@ -68,7 +68,7 @@
       .details(clip.path)
       .then((d) => {
         info = d;
-        src = fileUrl(clip.path);
+        src = app.mediaBase ? app.mediaBase + encodeURIComponent(clip.path) : fileUrl(clip.path);
       })
       .catch((e) => (loadErr = errText(e)));
     api
@@ -358,7 +358,7 @@
       </span>
     </div>
     <div class="acts">
-      <button class="icon-btn" title="Open in your video player" aria-label="Open" onclick={() => api.open(clip.path)}><ExternalLink size={16} /></button>
+      {#if app.canOpenExternally}<button class="icon-btn" title="Open in your video player" aria-label="Open" onclick={() => api.open(clip.path)}><ExternalLink size={16} /></button>{/if}
       <button
         class="icon-btn"
         title="Copy the clip, then paste it into a chat or folder"
@@ -392,6 +392,16 @@
   <div class="stage">
     {#if loadErr}
       <p class="muted">{loadErr}</p>
+    {:else if app.playbackProblem}
+      <!-- Opening a <video> without the GStreamer parts crashes the webview. -->
+      <div class="noplay">
+        <p class="muted">{app.playbackProblem}</p>
+        {#if app.canOpenExternally}
+          <button class="btn" onclick={() => api.open(clip.path)}><ExternalLink size={14} />Open in video player</button>
+        {:else}
+          <p class="caption faint">No video player is installed to open it outside Glint either.</p>
+        {/if}
+      </div>
     {:else if src}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video
@@ -403,6 +413,10 @@
         ontimeupdate={timeupdate}
         onclick={toggle}
         ondblclick={() => video?.requestFullscreen?.()}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          app.clipMenu = { x: e.clientX, y: e.clientY, clip };
+        }}
         preload="auto"
       ></video>
     {/if}
@@ -588,6 +602,14 @@
     min-height: 0;
     display: grid;
     place-items: center;
+  }
+
+  .noplay {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    max-width: 420px;
+    text-align: center;
   }
 
   video {

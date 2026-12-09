@@ -24,7 +24,10 @@ Keep this stack. Don't add a framework, a UI kit or a CSS tool.
 
 ```
 src-tauri/src/
-  main.rs            app setup, every #[tauri::command], update_settings side effects
+  main.rs            includes app_windows.rs or app_linux.rs at the crate root
+  app_windows.rs     Windows app setup, every #[tauri::command], update_settings side effects
+  app_linux.rs       Linux app setup and commands (see "Linux" below)
+  linux/             Linux recorder (gpu-screen-recorder), util, clip, tray, toast, ipc
   settings.rs        Settings struct, defaults, sanitize/migrate (VERSION), JSON store
   recorder/mod.rs    replay buffer: FFmpeg supervisor, segments, restart logic, status
   recorder/encoder.rs encoder detection, FFmpeg filter graphs and encoder args
@@ -96,6 +99,43 @@ for a test.
 - `scripts/perf.ps1` samples CPU and memory of Glint and its FFmpeg children.
 - [ACCEPTANCE.md](ACCEPTANCE.md) is the release checklist. Run through it before a release
   and update the evidence column.
+
+## Linux
+
+The Linux build (`app_linux.rs`, `linux/`) shares settings, the library, exports and the UI
+with Windows. Everything Windows-only is behind `cfg`: `main.rs` includes one app shell or
+the other, and the Windows crates are target-specific in `Cargo.toml`.
+
+- **Replay buffer:** `gpu-screen-recorder -r <clip length> -replay-storage ram` (GPU encode,
+  CBR). A save sends `save-replay` (with `seconds` for shorter keybinds) over its `-ipc`
+  socket; the reply is the file it wrote. `linux/clip.rs` stream-copies that into the clips
+  folder with Glint's name, track titles (Mixed / Desktop / Microphone) and game tag.
+- **Shortcuts:** Wayland has no global key grabs. `linux/hotkeys.rs` turns the Settings
+  shortcuts into Hyprland binds (`hyprctl eval 'hl.bind(...)'`) that run `glint --save` (or
+  `--toggle-pause`, `--toggle-mic`, `--show`, `--library`); those write to
+  `$XDG_RUNTIME_DIR/glint.sock` and exit. Binds are replaced when shortcuts change, lifted
+  while a new key is recorded, re-added after a Hyprland config reload (socket2
+  `configreloaded`), removed on quit. A key Hyprland already binds is reported as taken.
+  Other compositors: Settings says to bind the commands in the desktop's own settings.
+- **Folders:** settings in `~/.config/glint`, data/logs in `~/.local/share/glint`, clips in
+  `~/Videos/Glint` by default. `GLINT_PROFILE=dev` gives separate folders and sockets.
+- **Also on Linux:** play time and "Clip only while playing" (shared `playtime.rs`, game =
+  Steam app or fullscreen window from `hyprctl activewindow`), Settings level meters
+  (`linux/meters.rs`, two `parec` captures while Settings is open), and the volume sliders
+  (applied when a clip is saved: the audio is re-encoded and "Mixed" re-mixed, `clip.rs`).
+- **Not on Linux yet:** recordings, streaming, webcam overlay, layout editor, crosshair,
+  screenshots. The UI hides them on Linux (`app.platform`); their commands answer with an
+  error, and shortcuts using those actions show "not available on Linux yet".
+- **Rendering:** don't set `WEBKIT_DISABLE_DMABUF_RENDERER`. It forces CPU copies of every
+  frame: the Player dropped to ~4 fps (60 fps clip, one core busy) until it was removed.
+- **Window manager:** no minimize button on Hyprland (`canMinimize`); "Open" is hidden when
+  no default video player is set up (`canOpenExternally`).
+- **Build:** needs `webkit2gtk-4.1`, `gpu-screen-recorder`, `ffmpeg`, `wl-clipboard` and
+  `libnotify`. The Player needs `gst-plugins-good` + `gst-libav`: without an audio sink and
+  `qtdemux`, WebKit's web process crashes when a `<video>` loads and the window stops
+  responding, so `playback_problem()` checks for them and the Player offers the external
+  player instead. `npx tauri build` (bundling is off in
+  `tauri.linux.conf.json`), then `scripts/install-linux.sh` installs to `~/.local`.
 
 ## Rules (never break these)
 

@@ -9,16 +9,29 @@
 //! Saving a clip with Glint a few seconds later and finding the tick in its
 //! Desktop track measures the whole pipeline the same way.
 
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("sync_probe measures WASAPI timing and only runs on Windows.");
+}
+
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::Arc;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+#[cfg(windows)]
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
+#[cfg(windows)]
 const RATE: usize = 48_000;
+#[cfg(windows)]
 const LEAD_FRAMES: u64 = 24_000; // 0.5 s of silence before the tick
 
+#[cfg(windows)]
 fn qpc_100ns() -> i64 {
     let (mut c, mut f) = (0i64, 0i64);
     unsafe {
@@ -28,6 +41,7 @@ fn qpc_100ns() -> i64 {
     ((c as i128 * 10_000_000) / f as i128) as i64
 }
 
+#[cfg(windows)]
 struct Packet {
     qpc: Option<i64>,
     read_qpc: i64,
@@ -35,6 +49,7 @@ struct Packet {
 }
 
 /// Loopback capture exactly as Glint does it (48 kHz stereo f32, autoconvert, 10 ms polling).
+#[cfg(windows)]
 fn capture(stop: Arc<AtomicBool>) -> Result<Vec<Packet>, String> {
     let _ = wasapi::initialize_mta();
     let device = DeviceEnumerator::new().map_err(|e| e.to_string())?.get_default_device(Direction::Render).map_err(|e| e.to_string())?;
@@ -78,6 +93,7 @@ fn capture(stop: Arc<AtomicBool>) -> Result<Vec<Packet>, String> {
     Ok(out)
 }
 
+#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = wasapi::initialize_mta();
 

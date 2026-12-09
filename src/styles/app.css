@@ -102,6 +102,14 @@ body {
   overflow: hidden;
 }
 
+/* Linux has no Mica/acrylic behind the window: paint a solid base instead. */
+:root[data-platform="linux"] body {
+  background: #1b1b1e;
+}
+:root[data-platform="linux"][data-theme="light"] body {
+  background: #eceef1;
+}
+
 body {
   font-family: var(--font);
   font-size: 13px;
@@ -424,4 +432,11 @@ textarea {
     color 200ms ease-out,
     fill 200ms ease-out,
     box-shadow 200ms ease-out !important;
+}
+
+/* Narrow windows (Hyprland tiles, split screens): icon-only sidebar, tighter pages. */
+@media (max-width: 760px) {
+  :root {
+    --sidebar-w: 60px;
+  }
 }

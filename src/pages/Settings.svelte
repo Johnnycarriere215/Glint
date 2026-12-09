@@ -42,12 +42,14 @@
     if (err) app.flash(err, "error");
   }
 
+  // Streaming, the crosshair overlay, the webcam and recordings are Windows-only for now.
+  const linux = app.platform === "linux";
   const NAV = [
     { id: "sources", label: "Sources" },
     { id: "recording", label: "Recording" },
-    { id: "streaming", label: "Streaming" },
+    ...(linux ? [] : [{ id: "streaming", label: "Streaming" }]),
     { id: "hotkeys", label: "Hotkeys" },
-    { id: "crosshair", label: "Crosshair" },
+    ...(linux ? [] : [{ id: "crosshair", label: "Crosshair" }]),
     { id: "output", label: "Output" },
     { id: "general", label: "General" },
   ];
@@ -180,7 +182,7 @@
   app.refreshDevices();
 
   const micOptions = $derived([
-    { value: "default", label: "Windows default", detail: app.mics.find((m) => m.isDefault)?.name },
+    { value: "default", label: app.platform === "linux" ? "System default" : "Windows default", detail: app.mics.find((m) => m.isDefault)?.name },
     ...app.mics.map((m) => ({ value: m.id, label: m.name })),
   ]);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -235,7 +237,7 @@
   const crossReach = $derived(s.crosshairGap + s.crosshairSize + s.crosshairThickness + 3);
 
   // ------------------------------------------------------------ hotkeys
-  const ACTIONS: { value: BindAction; label: string; detail: string }[] = [
+  const ALL_ACTIONS: { value: BindAction; label: string; detail: string }[] = [
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
     { value: "record", label: "Start / stop recording", detail: "Records until you press it again" },
     { value: "stream", label: "Go live / end stream", detail: "Uses your Streaming settings" },
@@ -247,6 +249,10 @@
     { value: "show", label: "Open Glint", detail: "Brings this window to the front" },
     { value: "library", label: "Open Library", detail: "Jumps straight to your clips" },
   ];
+  // Actions this platform can't run stay listed (an old shortcut may use one) but can't be picked.
+  const ACTIONS: { value: BindAction; label: string; detail: string; disabled?: boolean }[] = ALL_ACTIONS.map((a) =>
+    !app.bindActions || app.bindActions.includes(a.value) ? a : { ...a, detail: "Not available on Linux yet", disabled: true },
+  );
   const binds = $derived(s.keybinds ?? []);
   let draft = $state<{ action: BindAction; seconds: number } | null>(null);
 
@@ -271,7 +277,7 @@
 
   function addDraft() {
     const used = new Set(binds.map((b) => b.action));
-    const first = ACTIONS.find((a) => a.value !== "save" && !used.has(a.value))?.value ?? "save";
+    const first = ACTIONS.find((a) => a.value !== "save" && !a.disabled && !used.has(a.value))?.value ?? "save";
     draft = { action: first, seconds: Math.min(15, s.clipLength) };
   }
 
@@ -357,6 +363,7 @@
       {/if}
     </Row>
 
+  {#if !linux}
     <Row label="Webcam" description={camDescription}>
       <Toggle label="Record webcam" checked={s.webcam} onchange={(v) => set({ webcam: v })} />
       {#snippet below()}
@@ -391,10 +398,11 @@
         {/if}
       {/snippet}
     </Row>
+  {/if}
 
     <Row
       label="Desktop audio"
-      description={app.desktopDevice ? `${app.desktopDevice} · follows your Windows output` : "Everything you hear, from your default output"}
+      description={app.desktopDevice ? `${app.desktopDevice} · follows your ${app.platform === "linux" ? "default" : "Windows"} output` : "Everything you hear, from your default output"}
     >
       <Slider
         label="Desktop volume"
@@ -474,7 +482,11 @@
           </div>
         {/if}
         <p class="caption faint cost">
-          Buffer uses about {cost.ram} MB of memory for audio and up to {cost.disk} MB of temporary disk space.
+          {#if linux}
+            Buffer keeps about {cost.disk + cost.ram} MB in memory (gpu-screen-recorder holds the video in RAM).
+          {:else}
+            Buffer uses about {cost.ram} MB of memory for audio and up to {cost.disk} MB of temporary disk space.
+          {/if}
         </p>
       {/snippet}
     </Row>
@@ -504,16 +516,20 @@
       <Select label="Encoder" options={encoderOptions} value={s.encoder} onchange={(v) => set({ encoder: v })} width={220} />
     </Row>
 
+  {#if !linux}
     <Row
       label="Long recordings at 720p"
       description="Recordings (Start recording on Home, the tray or a shortcut) that run past a minute are saved at 720p for smaller files. Shorter ones keep full quality."
     >
       <Toggle label="Long recordings at 720p" checked={s.recordDownscale} onchange={(v) => set({ recordDownscale: v })} />
     </Row>
+  {/if}
 
     <Row
       label="Clip only while playing"
-      description="Clipping pauses after 30 seconds with no game in front and picks up again when one is. Recordings and streams are never paused."
+      description={linux
+        ? "Clipping pauses after 30 seconds with no game in front (a Steam game, or any fullscreen app) and picks up again when one is."
+        : "Clipping pauses after 30 seconds with no game in front and picks up again when one is. Recordings and streams are never paused."}
     >
       <Toggle label="Clip only while playing" checked={s.onlyInGames} onchange={(v) => set({ onlyInGames: v })} />
     </Row>
@@ -532,6 +548,7 @@
   </Section>
 
   <!-- ====================================================== Streaming -->
+  {#if !linux}
   <Section id="streaming" title="Streaming" icon={Radio}>
     <Row label="Service">
       <Segmented label="Service" options={SERVICES} value={s.streamService} onchange={(v) => set({ streamService: v })} />
@@ -617,9 +634,17 @@
       </button>
     </Row>
   </Section>
+  {/if}
 
   <!-- ====================================================== Hotkeys -->
   <Section id="hotkeys" title="Hotkeys" icon={Keyboard}>
+    {#if linux}
+      <p class="caption faint binds-note">
+        {app.compositorBinds
+          ? "Wayland apps can't listen for keys themselves, so Glint adds these shortcuts to Hyprland while it runs."
+          : "Wayland apps can't listen for keys themselves. Bind each key to the glint command shown below in your desktop's keyboard settings."}
+      </p>
+    {/if}
     <Row label="Save clip" description="Saves the last {lengthWords(s.clipLength)}. Works everywhere, even in fullscreen games.">
       <ShortcutRecorder accel={app.hotkey.accelerator} taken={takenBy("main")} onrecord={(a) => set({ hotkey: a })} />
       {#snippet below()}
@@ -712,9 +737,9 @@
   <Section id="output" title="Output" icon={FolderOutput}>
     <Row label="Save clips to" description={app.outputDir}>
       {#if !usingDownloads}
-        <button class="btn ghost sm" onclick={() => set({ outputDir: "" })}>Use Downloads</button>
+        <button class="btn ghost sm" onclick={() => set({ outputDir: "" })}>{linux ? "Use default" : "Use Downloads"}</button>
       {/if}
-      <button class="btn sm" onclick={() => api.openFolder()} title="Open in Explorer"><FolderOpen size={14} />Open</button>
+      <button class="btn sm" onclick={() => api.openFolder()} title={linux ? "Open in your file manager" : "Open in Explorer"}><FolderOpen size={14} />Open</button>
       <button class="btn sm" onclick={chooseFolder}>Change…</button>
     </Row>
     <Row label="File name" stacked>
@@ -743,6 +768,7 @@
   </Section>
 
   <!-- ====================================================== Crosshair -->
+  {#if !linux}
   <Section id="crosshair" title="Crosshair" icon={CrosshairIcon}>
     <Row
       label="Show a crosshair"
@@ -826,11 +852,12 @@
       </div>
     </Row>
   </Section>
+  {/if}
 
   <!-- ====================================================== General -->
   <Section id="general" title="General" icon={Settings2}>
-    <Row label="Start with Windows" description="Glint starts in the tray and records right away.">
-      <Toggle label="Start with Windows" checked={s.startWithWindows} onchange={(v) => set({ startWithWindows: v })} />
+    <Row label={app.platform === "linux" ? "Start on login" : "Start with Windows"} description="Glint starts in the tray and records right away.">
+      <Toggle label={app.platform === "linux" ? "Start on login" : "Start with Windows"} checked={s.startWithWindows} onchange={(v) => set({ startWithWindows: v })} />
     </Row>
     <Row label="Copy new clips" description="Each new clip and screenshot goes on the clipboard, ready to paste into a chat.">
       <Toggle label="Copy new clips" checked={s.copyAfterSave} onchange={(v) => set({ copyAfterSave: v })} />
@@ -912,8 +939,13 @@
     flex-wrap: wrap;
   }
 
+  .binds-note {
+    margin: 0 4px 12px;
+  }
+
   .jump {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
   }
 

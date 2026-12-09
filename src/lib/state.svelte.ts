@@ -4,6 +4,7 @@ import {
   on,
   errText,
   type AudioDevice,
+  type BindAction,
   type CameraInfo,
   type ClipInfo,
   type EncoderOption,
@@ -22,6 +23,15 @@ class AppState {
   ready = $state(false);
   version = $state("");
   isWin11 = $state(true);
+  platform = $state<"windows" | "linux">("windows");
+  /** Set when the webview can't play clips (Linux without GStreamer plugins). */
+  playbackProblem = $state<string | null>(null);
+  /** Linux: clips play from this loopback prefix (WebKitGTK can't stream asset://). */
+  mediaBase = $state<string | null>(null);
+  compositorBinds = $state(false);
+  canMinimize = $state(true);
+  canOpenExternally = $state(true);
+  bindActions = $state<BindAction[] | null>(null);
   settings = $state<Settings | null>(null);
   status = $state<RecStatus | null>(null);
   recording = $state<RecordingStatus>({ active: false, elapsed: 0, downscaled: false, finishing: false });
@@ -67,6 +77,14 @@ class AppState {
     const b = await api.bootstrap();
     this.version = b.version;
     this.isWin11 = b.isWin11;
+    this.platform = b.platform ?? "windows";
+    this.playbackProblem = b.playbackProblem ?? null;
+    this.mediaBase = b.mediaBase ?? null;
+    this.compositorBinds = b.compositorBinds ?? false;
+    this.canMinimize = b.canMinimize ?? true;
+    this.canOpenExternally = b.canOpenExternally ?? true;
+    this.bindActions = b.bindActions ?? null;
+    document.documentElement.dataset.platform = this.platform;
     this.settings = b.settings;
     this.status = b.status;
     this.recording = b.recording;

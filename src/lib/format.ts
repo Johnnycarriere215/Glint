@@ -87,7 +87,12 @@ export function keycaps(accel: string): string[] {
     .split("+")
     .map((k) => k.trim())
     .filter(Boolean)
-    .map((k) => KEY_LABELS[k.toLowerCase()] ?? k);
+    .map((k) => {
+      const l = k.toLowerCase();
+      // Linux desktops call the Windows key "Super".
+      if ((l === "super" || l === "meta") && document.documentElement.dataset.platform === "linux") return "Super";
+      return KEY_LABELS[l] ?? k;
+    });
 }
 
 const KEY_LABELS: Record<string, string> = {

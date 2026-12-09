@@ -142,6 +142,18 @@ npm run tauri dev    # run it
 npm run tauri build  # make the installer
 ```
 
+On Linux (Wayland), Glint records with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/)'s
+replay buffer. Install `webkit2gtk-4.1 gst-plugins-good gst-libav gpu-screen-recorder ffmpeg wl-clipboard libnotify`, then:
+
+```bash
+npm install
+npx tauri build
+scripts/install-linux.sh   # ~/.local/bin/glint + a .desktop entry
+```
+
+On Hyprland, Glint adds its shortcuts itself while it runs (F8 saves by default; change it in
+Settings > Hotkeys). On other Wayland desktops, bind a key to `glint --save` in the desktop's settings.
+
 ## License
 
 Glint is released under the [MIT license](LICENSE). It includes FFmpeg, which is licensed separately

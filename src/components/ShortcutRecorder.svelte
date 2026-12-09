@@ -105,7 +105,9 @@
       return;
     }
     recording = false;
-    warn = KNOWN[next] ?? null;
+    // The Windows-only entries (Snipping Tool, Xbox Game Bar) don't apply on Linux.
+    const w = KNOWN[next] ?? null;
+    warn = w && document.documentElement.dataset.platform === "linux" && /Windows|Xbox|AMD Software/.test(w) ? null : w;
     await onrecord(next);
     // Re-register everything from the saved settings (also when nothing changed).
     api.suspendHotkey(false);

@@ -45,7 +45,7 @@
   /** Under 10 GB free, or under 5% of the drive: worth a warning. */
   const lowDisk = $derived(!!disk && (disk.free < 10e9 || disk.free < disk.total * 0.05));
   const folderName = $derived(
-    app.outputDir === app.downloadsDir ? "Downloads" : (app.outputDir.split(/[\\/]/).filter(Boolean).pop() ?? "your folder"),
+    app.outputDir === app.downloadsDir && app.platform === "windows" ? "Downloads" : (app.outputDir.split(/[\\/]/).filter(Boolean).pop() ?? "your folder"),
   );
 
   const headline = $derived(
@@ -193,6 +193,7 @@
         >
           {#if s.micAudio}<Mic size={12} />{:else}<MicOff size={12} />{/if}Mic
         </button>
+        {#if app.platform !== "linux"}
         <button
           class="chip toggle"
           class:off={!s.webcam}
@@ -205,6 +206,7 @@
         >
           {#if s.webcam}<Camera size={12} />{:else}<CameraOff size={12} />{/if}Webcam
         </button>
+        {/if}
       </div>
     </div>
 
@@ -235,6 +237,8 @@
     </div>
   </section>
 
+  <!-- Recording and streaming are Windows-only for now. -->
+  {#if app.platform !== "linux"}
   <section class="card actions">
     <div class="act">
       <div class="act-text">
@@ -276,6 +280,7 @@
       {/if}
     </div>
   </section>
+  {/if}
 
   {#if lowDisk && disk}
     <div class="card low-disk" role="status">
@@ -311,7 +316,7 @@
         <div>
           <p class="heading">No clips yet</p>
           <p class="muted">
-            When something great happens, press {app.hotkey.accelerator}. Your clip lands in {folderName} in about a second.
+            When something great happens, press your shortcut and the clip lands in {folderName} in about a second.
           </p>
         </div>
         <button class="btn sm" onclick={() => api.openFolder()}><FolderOpen size={14} />Open folder</button>
@@ -577,13 +582,40 @@
     margin-top: 4px;
   }
 
+  /* Grows with the shortcut: "Ctrl Shift F12" is three keycaps wide. */
   .empty-art {
     display: grid;
     place-items: center;
-    width: 72px;
+    min-width: 72px;
     height: 72px;
+    padding: 0 16px;
     border-radius: 16px;
     background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--border);
+  }
+
+  @media (max-width: 820px) {
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+    }
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .empty {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: start;
+      gap: 16px;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .grid,
+    .actions {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>
