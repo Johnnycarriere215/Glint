@@ -21,7 +21,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::{Quality, Settings, SettingsStore};
 use crate::camera::{self, Camera};
-use crate::longrec::{self, LongRecording};
 use crate::util;
 
 pub const GSR: &str = "gpu-screen-recorder";
@@ -415,11 +414,6 @@ impl Recorder {
     }
 
     /// True while the replay buffer is up (a request over its socket can work).
-    pub fn is_running(&self) -> bool {
-        let c = self.ctl.lock();
-        c.state == RecState::Recording && !c.paused
-    }
-
     /// One request over gpu-screen-recorder's control socket; the reply's `data`
     /// (a saved file's path, for the requests that save one).
     pub fn ipc(&self, name: &str, data: serde_json::Value) -> Result<Option<String>, String> {
@@ -476,13 +470,11 @@ impl Recorder {
                 Exit::Shutdown => return,
                 // The camera is busy or gone: carry on without it and say so.
                 Exit::Died(err) if cfg.camera.is_some() && camera::is_camera_error(&err) => {
-                    longrec::lost(&self.app, &err);
                     self.app.state::<Camera>().fail(&err);
                     self.emit();
                 }
                 Exit::Died(err) => {
                     log::warn!("gpu-screen-recorder exited: {err}");
-                    longrec::lost(&self.app, &err);
                     {
                         let mut c = self.ctl.lock();
                         c.state = RecState::Error;
@@ -559,16 +551,10 @@ impl Recorder {
             }
             {
                 let mut c = self.ctl.lock();
-                let recording = || self.app.state::<LongRecording>().active();
                 if c.shutdown {
                     break Exit::Shutdown;
                 }
                 if c.paused {
-                    drop(c);
-                    // A recording in this process would be lost: save it first.
-                    if recording() {
-                        longrec::stop(&self.app, true);
-                    }
                     break Exit::Restart;
                 }
                 if c.gen != gen {
@@ -576,11 +562,7 @@ impl Recorder {
                     let now = c.gen;
                     drop(c);
                     if self.config() != *cfg {
-                        if !recording() {
-                            break Exit::Restart;
-                        }
-                        // Not in the middle of a recording: it applies when it ends.
-                        log::info!("settings change waits for the recording to end");
+                        break Exit::Restart;
                     }
                     gen = now;
                     continue;
@@ -632,7 +614,7 @@ enum Exit {
 }
 
 /// CBR bitrate (kbps) for the quality preset, scaled from 1080p60.
-fn bitrate_kbps(q: Quality, w: u32, h: u32, fps: u32) -> u32 {
+pub(crate) fn bitrate_kbps(q: Quality, w: u32, h: u32, fps: u32) -> u32 {
     let base = match q {
         Quality::Performance => 12_000.0,
         Quality::Balanced => 20_000.0,
@@ -692,36 +674,38 @@ fn run_config(s: &Settings, camera: Option<&camera::CameraInfo>) -> RunConfig {
         util::gsr_socket().to_string_lossy().into_owned(),
         "-o".into(),
         util::buffer_dir().to_string_lossy().into_owned(),
-        // Long recordings (see longrec.rs) are written here, then finished into the clips folder.
-        "-ro".into(),
-        crate::longrec::work_dir().to_string_lossy().into_owned(),
     ];
     if kind == encoder::EncoderKind::X264 {
         args.extend(["-encoder".into(), "cpu".into()]);
     } else {
         args.extend(["-fallback-cpu-encoding".into(), "yes".into()]);
     }
-    // Same track layout as Windows: Mixed, Desktop, Microphone when both are on.
-    let mut tracks = Vec::new();
+    let tracks = audio_args(s, &mut args);
+    let cam_rect = camera.map(|_| camera::rect(s, width, height));
+    RunConfig { args, monitor, width, height, fps, clip_length: s.clip_length, kind, tracks, camera: camera.cloned(), cam_rect }
+}
+
+/// Adds the `-a` sources and returns the track names in file order. Same track
+/// layout as Windows: Mixed, Desktop, Microphone when both are on. Recordings
+/// (`longrec.rs`) use it too.
+pub(crate) fn audio_args(s: &Settings, args: &mut Vec<String>) -> Vec<String> {
     let desk = "default_output".to_string();
     let mic = mic_source(s);
     match (s.desktop_audio, s.mic_audio) {
         (true, true) => {
             args.extend(["-a".into(), format!("{desk}|{mic}"), "-a".into(), desk, "-a".into(), mic]);
-            tracks = vec!["Mixed".into(), "Desktop".into(), "Microphone".into()];
+            vec!["Mixed".into(), "Desktop".into(), "Microphone".into()]
         }
         (true, false) => {
             args.extend(["-a".into(), desk]);
-            tracks.push("Desktop".into());
+            vec!["Desktop".into()]
         }
         (false, true) => {
             args.extend(["-a".into(), mic]);
-            tracks.push("Microphone".into());
+            vec!["Microphone".into()]
         }
-        (false, false) => {}
+        (false, false) => Vec::new(),
     }
-    let cam_rect = camera.map(|_| camera::rect(s, width, height));
-    RunConfig { args, monitor, width, height, fps, clip_length: s.clip_length, kind, tracks, camera: camera.cloned(), cam_rect }
 }
 
 /// Input devices for the microphone picker (`--list-audio-devices`).

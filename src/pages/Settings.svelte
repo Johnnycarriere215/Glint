@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { app } from "../lib/state.svelte";
-  import { api, on, errText, type BindAction, type Keybind, type Quality, type Settings } from "../lib/api";
+  import { api, on, errText, type BindAction, type Keybind, type Quality, type RecFormat, type RecQuality, type Settings } from "../lib/api";
   import { ACCENTS } from "../lib/theme";
   import { slide } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
@@ -32,6 +32,7 @@
   import Radio from "@lucide/svelte/icons/radio";
   import Lock from "@lucide/svelte/icons/lock";
   import CrosshairIcon from "@lucide/svelte/icons/crosshair";
+  import CircleDot from "@lucide/svelte/icons/circle-dot";
 
   const s = $derived(app.settings!);
 
@@ -42,17 +43,43 @@
     if (err) app.flash(err, "error");
   }
 
-  // Streaming, the crosshair overlay, the webcam and recordings are Windows-only for now.
+  // The crosshair overlay is Windows-only for now; recording settings are Linux-only.
   const linux = app.platform === "linux";
   const NAV = [
     { id: "sources", label: "Sources" },
     { id: "recording", label: "Recording" },
+    ...(linux ? [{ id: "recordings", label: "Recordings" }] : []),
     { id: "streaming", label: "Streaming" },
     { id: "hotkeys", label: "Hotkeys" },
     ...(linux ? [] : [{ id: "crosshair", label: "Crosshair" }]),
     { id: "output", label: "Output" },
     { id: "general", label: "General" },
   ];
+
+  // ------------------------------------------------------------ recordings (Linux)
+  const REC_FORMATS: { value: RecFormat; label: string; detail: string }[] = [
+    { value: "mp4", label: "MP4", detail: "Plays everywhere, shows in the Library" },
+    { value: "mkv", label: "MKV", detail: "Like OBS: safest if the PC crashes" },
+    { value: "mov", label: "MOV", detail: "For editors that prefer it" },
+  ];
+  const REC_QUALITIES: { value: RecQuality; label: string; detail: string }[] = [
+    { value: "clips", label: "Same as clips", detail: "The clip bitrate: smallest files" },
+    { value: "high", label: "High", detail: "Constant quality, medium files" },
+    { value: "very_high", label: "Very high", detail: "Hard to tell from the screen" },
+    { value: "ultra", label: "Ultra", detail: "Near lossless, very large files" },
+  ];
+  const displayH = $derived(app.status?.height || Math.max(0, ...app.monitors.map((m) => m.height)) || 1080);
+  const REC_HEIGHTS = $derived(
+    [0, 1440, 1080, 720]
+      .filter((h) => h === 0 || h < displayH)
+      .map((h) => ({ value: h, label: h ? `${h}p` : "Full" })),
+  );
+  async function chooseRecFolder() {
+    const dir = await openDialog({ directory: true, defaultPath: s.recDir || app.outputDir, title: "Choose where recordings are saved" }).catch(
+      () => null,
+    );
+    if (typeof dir === "string" && dir) set({ recDir: dir });
+  }
 
   // ------------------------------------------------------------ streaming
   const SERVICES = [
@@ -243,9 +270,10 @@
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
     { value: "marker", label: "Mark a moment", detail: "Flags it on the timeline of clips that include it" },
     { value: "record", label: "Start / stop recording", detail: "Records until you press it again" },
+    { value: "recpause", label: "Pause / resume the recording", detail: "Holds a running recording without ending it" },
     { value: "stream", label: "Go live / end stream", detail: "Uses your Streaming settings" },
     { value: "screenshot", label: "Take a screenshot", detail: "A PNG of your display, next to your clips" },
-    { value: "pause", label: "Pause / resume recording", detail: "Stops buffering until pressed again" },
+    { value: "pause", label: "Pause / resume clipping", detail: "Stops buffering until pressed again" },
     { value: "mic", label: "Mute / unmute microphone", detail: "Turns the mic track off or on" },
     { value: "webcam", label: "Webcam on / off", detail: "Shows or hides your camera in new clips" },
     { value: "crosshair", label: "Crosshair on / off", detail: "Shows or hides the crosshair overlay" },
@@ -254,7 +282,7 @@
   ];
   // Actions this platform can't run stay listed (an old shortcut may use one) but can't be picked.
   const ACTIONS: { value: BindAction; label: string; detail: string; disabled?: boolean }[] = ALL_ACTIONS.map((a) =>
-    a.value === "marker" && !linux
+    (a.value === "marker" || a.value === "recpause") && !linux
       ? { ...a, detail: "Not available on Windows yet", disabled: true }
       : !app.bindActions || app.bindActions.includes(a.value)
         ? a
@@ -633,6 +661,35 @@
       </Row>
     {/if}
   </Section>
+
+  <!-- ====================================================== Recordings (Linux) -->
+  {#if linux}
+    <Section id="recordings" title="Recordings" icon={CircleDot}>
+      <Row
+        label="Quality"
+        description="Start recording (Home, the tray or a shortcut) records on its own, next to the clip buffer, with these settings. It can be paused and resumed."
+      >
+        <Select label="Recording quality" options={REC_QUALITIES} value={s.recQuality} onchange={(v) => set({ recQuality: v })} width={220} />
+      </Row>
+      <Row label="Resolution" description="Full keeps your display's size. A smaller size scales the whole picture, camera included.">
+        <Segmented label="Recording resolution" options={REC_HEIGHTS} value={s.recHeight} onchange={(v) => set({ recHeight: v })} />
+      </Row>
+      <Row
+        label="Format"
+        description={s.recFormat === "mp4"
+          ? "MP4 recordings show in the Library next to your clips."
+          : "MKV and MOV recordings are saved to the folder but don't show in the Library."}
+      >
+        <Select label="Recording format" options={REC_FORMATS} value={s.recFormat} onchange={(v) => set({ recFormat: v })} width={220} />
+      </Row>
+      <Row label="Save recordings to" description={s.recDir || `${app.outputDir} (with your clips)`}>
+        {#if s.recDir}
+          <button class="btn ghost sm" onclick={() => set({ recDir: "" })}>Use clips folder</button>
+        {/if}
+        <button class="btn sm" onclick={chooseRecFolder}>Change…</button>
+      </Row>
+    </Section>
+  {/if}
 
   <!-- ====================================================== Streaming -->
   <Section id="streaming" title="Streaming" icon={Radio}>

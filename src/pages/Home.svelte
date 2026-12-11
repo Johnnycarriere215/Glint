@@ -22,6 +22,7 @@
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import Circle from "@lucide/svelte/icons/circle";
   import Square from "@lucide/svelte/icons/square";
+  import Pause from "@lucide/svelte/icons/pause";
   import Radio from "@lucide/svelte/icons/radio";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Menu, { type MenuItem } from "../components/ui/Menu.svelte";
@@ -116,18 +117,41 @@
     const t = setInterval(() => (now = Date.now()), 250);
     return () => clearInterval(t);
   });
-  const recElapsed = $derived(rec.active ? rec.elapsed + Math.max(0, now - recAt) / 1000 : 0);
+  // A paused recording's clock stands still.
+  const recElapsed = $derived(rec.active ? rec.elapsed + (rec.paused ? 0 : Math.max(0, now - recAt) / 1000) : 0);
+  const linuxRec = app.platform === "linux";
+  /** Where recordings go (Linux can have its own folder). */
+  const recFolder = $derived(
+    linuxRec && s.recDir ? (s.recDir.split(/[\\/]/).filter(Boolean).pop() ?? "your folder") : folderName,
+  );
+  const recWhat = $derived(
+    linuxRec
+      ? [
+          rec.active && rec.height ? `${rec.height}p` : s.recHeight ? `${s.recHeight}p` : "Full size",
+          (rec.active ? rec.format : s.recFormat)?.toUpperCase(),
+          rec.active && rec.camera ? "with your camera" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "",
+  );
   const liveElapsed = $derived(live.state === "live" ? live.elapsed + Math.max(0, now - liveAt) / 1000 : 0);
   const recNote = $derived(
     rec.finishing
       ? "Saving your recording…"
       : rec.active
-        ? rec.downscaled
-          ? "Past a minute: it will be saved at 720p."
-          : app.platform !== "linux" && s.recordDownscale && (st?.height ?? 0) > 720
-            ? "Under a minute it keeps full quality; longer recordings are saved at 720p."
-            : "Clips keep working while you record."
-        : "Record for as long as you like. Saved to " + folderName + ".",
+        ? rec.paused
+          ? "Nothing is recorded until you resume."
+          : rec.downscaled
+            ? "Past a minute: it will be saved at 720p."
+            : app.platform !== "linux" && s.recordDownscale && (st?.height ?? 0) > 720
+              ? "Under a minute it keeps full quality; longer recordings are saved at 720p."
+              : linuxRec
+                ? `${recWhat}. Clips keep working while you record.`
+                : "Clips keep working while you record."
+        : linuxRec
+          ? `${recWhat}, saved to ${recFolder}. Clips keep working while you record.`
+          : "Record for as long as you like. Saved to " + folderName + ".",
   );
   // Stream health: the upload rate against the bitrate it should reach.
   const hist = $derived(app.kbpsHistory);
@@ -242,7 +266,7 @@
     <div class="side">
       {#if recState === "paused"}
         <button class="btn primary lg" onclick={() => app.togglePause()}>
-          <Play size={16} />Resume recording
+          <Play size={16} />Resume clipping
         </button>
       {:else if recState === "error"}
         <button class="btn lg" onclick={() => api.redetect()}>
@@ -283,21 +307,29 @@
     <div class="act">
       <div class="act-text">
         <p class="act-title">
-          {#if rec.active}<span class="rec-dot" aria-hidden="true"></span>Recording <span class="num">{clock(recElapsed)}</span>
+          {#if rec.active}<span class="rec-dot" class:held={rec.paused} aria-hidden="true"></span>{rec.paused ? "Paused" : "Recording"}
+            <span class="num">{clock(recElapsed)}</span>
           {:else}Record{/if}
         </p>
         <p class="caption">{recNote}</p>
       </div>
-      <button
-        class="btn"
-        class:danger={rec.active}
-        disabled={rec.finishing || (!rec.active && recState !== "recording")}
-        onclick={() => run(api.record)}
-      >
-        {#if rec.finishing}<LoaderCircle size={15} class="spin" />Saving…
-        {:else if rec.active}<Square size={14} />Stop
-        {:else}<Circle size={14} />Start recording{/if}
-      </button>
+      <div class="rec-btns">
+        {#if linuxRec && rec.active && !rec.finishing}
+          <button class="btn" onclick={() => run(api.recordPause)} title={rec.paused ? "Resume recording" : "Pause recording"}>
+            {#if rec.paused}<Circle size={14} />Resume{:else}<Pause size={14} />Pause{/if}
+          </button>
+        {/if}
+        <button
+          class="btn"
+          class:danger={rec.active}
+          disabled={rec.finishing || (!linuxRec && !rec.active && recState !== "recording")}
+          onclick={() => run(api.record)}
+        >
+          {#if rec.finishing}<LoaderCircle size={15} class="spin" />Saving…
+          {:else if rec.active}<Square size={14} />Stop recording
+          {:else}<Circle size={14} />Start recording{/if}
+        </button>
+      </div>
     </div>
     <div class="act">
       <div class="act-text">
@@ -597,6 +629,16 @@
     height: 8px;
     border-radius: 50%;
     background: var(--danger);
+  }
+
+  .rec-dot.held {
+    background: var(--text-3);
+  }
+
+  .rec-btns {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
   }
 
   .spark {

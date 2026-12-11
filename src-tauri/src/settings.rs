@@ -46,8 +46,15 @@ pub struct Keybind {
     pub seconds: u32,
 }
 
-pub const BIND_ACTIONS: [&str; 11] =
-    ["save", "marker", "record", "stream", "screenshot", "pause", "mic", "webcam", "crosshair", "show", "library"];
+pub const BIND_ACTIONS: [&str; 12] =
+    ["save", "marker", "record", "recpause", "stream", "screenshot", "pause", "mic", "webcam", "crosshair", "show", "library"];
+/// Recording containers (Linux). MKV keeps what was recorded if the PC crashes;
+/// only MP4 recordings show in the Library.
+pub const REC_FORMATS: [&str; 3] = ["mp4", "mkv", "mov"];
+/// Recording quality: the clip bitrate, or gpu-screen-recorder's constant-quality levels.
+pub const REC_QUALITIES: [&str; 4] = ["clips", "high", "very_high", "ultra"];
+/// Recording heights; 0 keeps the display's size.
+pub const REC_HEIGHTS: [u32; 4] = [0, 1440, 1080, 720];
 /// Crosshair shapes the overlay can draw.
 pub const CROSSHAIR_STYLES: [&str; 5] = ["cross", "crossdot", "dot", "circle", "t"];
 /// Seconds a save keeps recording after the key ("clip the next few seconds too").
@@ -138,6 +145,15 @@ pub struct Settings {
     pub show_toast: bool,
     /// Linux: record each game session from start to finish, automatically.
     pub auto_record_games: bool,
+    // Recordings (Linux: Start / Stop recording, like OBS)
+    /// Container: one of [`REC_FORMATS`].
+    pub rec_format: String,
+    /// Empty = the clips folder.
+    pub rec_dir: String,
+    /// One of [`REC_QUALITIES`]: "clips" is the clip bitrate, the others constant quality.
+    pub rec_quality: String,
+    /// Output height (one of [`REC_HEIGHTS`]); 0 = the display's own size.
+    pub rec_height: u32,
     // Storage (Linux): 0 turns a limit off. Starred clips are never removed.
     /// Keep the clips folder under this many GB (oldest clips go to the Trash).
     pub cleanup_gb: u32,
@@ -203,6 +219,10 @@ impl Default for Settings {
             save_sound: true,
             show_toast: true,
             auto_record_games: false,
+            rec_format: "mp4".into(),
+            rec_dir: String::new(),
+            rec_quality: "very_high".into(),
+            rec_height: 0,
             cleanup_gb: 0,
             cleanup_days: 0,
             first_run_done: false,
@@ -300,6 +320,16 @@ impl Settings {
             self.stream_fps = d.stream_fps;
         }
         self.stream_bitrate = self.stream_bitrate.clamp(1000, 20000);
+        if !REC_FORMATS.contains(&self.rec_format.as_str()) {
+            self.rec_format = d.rec_format.clone();
+        }
+        if !REC_QUALITIES.contains(&self.rec_quality.as_str()) {
+            self.rec_quality = d.rec_quality.clone();
+        }
+        if !REC_HEIGHTS.contains(&self.rec_height) {
+            self.rec_height = d.rec_height;
+        }
+        self.rec_dir = self.rec_dir.trim().to_string();
         if !CLIP_AFTER_OPTIONS.contains(&self.clip_after) {
             self.clip_after = 0;
         }
@@ -322,6 +352,15 @@ impl Settings {
             self.audio_encoder = d.audio_encoder.clone();
         }
         self
+    }
+
+    /// Where recordings go: their own folder, or the clips folder.
+    pub fn rec_dir(&self) -> PathBuf {
+        if self.rec_dir.is_empty() {
+            self.output_dir()
+        } else {
+            PathBuf::from(&self.rec_dir)
+        }
     }
 
     /// Where clips go: the chosen folder, or the real Downloads folder.

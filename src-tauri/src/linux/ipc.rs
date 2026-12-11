@@ -32,6 +32,7 @@ pub fn command_from_args(args: &[String]) -> Option<String> {
             "--toggle-stream" => return Some("stream".into()),
             "--toggle-webcam" => return Some("webcam".into()),
             "--toggle-record" => return Some("record".into()),
+            "--pause-record" => return Some("recpause".into()),
             "--screenshot" => return Some("screenshot".into()),
             "--marker" => return Some("marker".into()),
             "--quit" => return Some("quit".into()),
@@ -140,6 +141,15 @@ fn handle(app: &AppHandle, cmd: &str) -> String {
             });
             "ok".into()
         }
+        "recpause" => {
+            let a = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::longrec::toggle_pause(&a) {
+                    crate::toast::show_message(&a, "Couldn't pause the recording", &e);
+                }
+            });
+            "ok".into()
+        }
         "marker" => {
             crate::markers::mark(app);
             "ok".into()
@@ -176,6 +186,7 @@ mod tests {
         assert_eq!(command_from_args(&a(&["glint", "--save"])).as_deref(), Some("save"));
         assert_eq!(command_from_args(&a(&["glint", "--save", "15"])).as_deref(), Some("save 15"));
         assert_eq!(command_from_args(&a(&["glint", "--toggle-mic"])).as_deref(), Some("mic"));
+        assert_eq!(command_from_args(&a(&["glint", "--pause-record"])).as_deref(), Some("recpause"));
         assert_eq!(command_from_args(&a(&["glint", "--quit"])).as_deref(), Some("quit"));
         assert_eq!(command_from_args(&a(&["glint", "--autostart"])), None);
         assert_eq!(command_from_args(&a(&["glint", "/no/such/video.mp4"])), None);

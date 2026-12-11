@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
   <img alt="Linux (Wayland)" src="https://img.shields.io/badge/Linux-Wayland-1f1f24">
-  <img alt="Version 1.7.1" src="https://img.shields.io/badge/version-1.7.1-1f1f24">
+  <img alt="Version 1.8.0" src="https://img.shields.io/badge/version-1.8.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -39,7 +39,8 @@ for as long as you like and streams to Twitch or YouTube.
 - **Named after your game.** Clips are named after the game you're playing ("Apex Legends
   2026-12-06 …"), and the library filters by game.
 - **Record anything.** Start a recording and stop it whenever you like; clips keep working while you
-  record. Recordings longer than a minute are saved at 720p to keep files small.
+  record. On Windows, recordings longer than a minute are saved at 720p to keep files small; on Linux
+  they keep full quality (see below).
 - **Go live.** Stream to Twitch, YouTube or any RTMP server, webcam included, while you keep
   clipping.
 - **Your voice and your game.** Records your game audio and your microphone, kept on separate tracks
@@ -167,8 +168,11 @@ On Linux Glint also does:
 
 - **Webcam overlay** with an OBS-style editor (drag, snap, size presets, corner buttons, live preview).
 - **Streaming** to Twitch, YouTube or any RTMP server, with a live bitrate graph and health check.
-- **Recordings** of any length while clips keep working, and optional automatic recording of each
-  game session.
+- **Recordings like OBS:** Start / Stop recording on Home, in the tray or with a key, with a running
+  timer and **Pause / Resume**. Recordings keep your display's full size and quality by default, include
+  your webcam where you placed it, and have their own settings (Settings > Recordings): quality (same
+  as clips, High, Very high, Ultra), resolution, format (MP4, MKV, MOV) and folder. Clips keep working
+  while you record, even with clipping paused. Optional automatic recording of each game session.
 - **Moment markers**: press a key while playing; the moment shows on the clip's timeline.
 - **Save the last 10 s to 5 min** on demand, screenshots, and **vertical / square exports** for Shorts,
   TikTok and Reels (with your facecam on top, and slow motion).
@@ -181,7 +185,7 @@ On Linux Glint also does:
 - **Drag clips out** of the Library or Player straight into Discord, a browser, a folder or an editor.
 
 Each action can have its own shortcut: `glint --save [seconds]`, `--marker`, `--toggle-record`,
-`--toggle-stream`, `--screenshot`, `--toggle-webcam`, `--toggle-mic`, `--toggle-pause`, `--show`,
+`--pause-record`, `--toggle-stream`, `--screenshot`, `--toggle-webcam`, `--toggle-mic`, `--toggle-pause`, `--show`,
 `--library`. Screenshots need `grim`.
 
 ## License

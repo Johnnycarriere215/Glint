@@ -93,6 +93,11 @@ pub fn gsr_socket() -> PathBuf {
     runtime_dir().join(format!("{}-gsr.sock", app_dir_name()))
 }
 
+/// The recording's gpu-screen-recorder socket (`longrec.rs`).
+pub fn recording_socket() -> PathBuf {
+    runtime_dir().join(format!("{}-rec.sock", app_dir_name()))
+}
+
 // ---------------------------------------------------------------- processes
 
 /// Spawns a child that gets SIGTERM if Glint dies (the Linux stand-in for the

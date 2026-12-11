@@ -12,6 +12,7 @@ use crate::{clip, window};
 pub struct TrayItems {
     save: MenuItem<Wry>,
     record: MenuItem<Wry>,
+    record_pause: MenuItem<Wry>,
     stream: MenuItem<Wry>,
     pause: MenuItem<Wry>,
 }
@@ -35,6 +36,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let library = MenuItem::with_id(app, "library", "Library", true, None::<&str>)?;
     let stream = MenuItem::with_id(app, "stream", "Go live", true, None::<&str>)?;
     let record = MenuItem::with_id(app, "record", "Start recording", true, None::<&str>)?;
+    let record_pause = MenuItem::with_id(app, "recpause", "Pause recording", false, None::<&str>)?;
     let shot = MenuItem::with_id(app, "screenshot", "Take screenshot", true, None::<&str>)?;
     // Shorter saves than the whole buffer (the buffer length is the "Save clip" item).
     let lens: Vec<MenuItem<Wry>> = SAVE_LENGTHS
@@ -47,7 +49,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit Glint", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&save, &save_len, &shot, &sep, &record, &stream, &pause, &sep2, &open, &library, &quit])?;
+    let menu = Menu::with_items(app, &[&save, &save_len, &shot, &sep, &record, &record_pause, &stream, &pause, &sep2, &open, &library, &quit])?;
     TrayIconBuilder::with_id("glint")
         .icon(icon(false, false).unwrap_or_else(|| app.default_window_icon().cloned().expect("icon")))
         .tooltip("Glint")
@@ -68,6 +70,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     }
                 });
             }
+            "recpause" => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::longrec::toggle_pause(&app) {
+                        crate::toast::show_message(&app, "Couldn't pause the recording", &e);
+                    }
+                });
+            }
             id if id.starts_with("save:") => {
                 clip::request_save_len(app, id[5..].parse().ok());
             }
@@ -79,7 +89,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
-    app.manage(TrayItems { save, record, stream, pause });
+    app.manage(TrayItems { save, record, record_pause, stream, pause });
     Ok(())
 }
 
@@ -90,10 +100,14 @@ pub fn refresh(app: &AppHandle) {
     let st = rec.status();
     let settings = app.state::<SettingsStore>().get();
     let paused = st.state == RecState::Paused;
-    let _ = tray.set_icon(icon(st.state == RecState::Recording, paused));
+    let lr = app.try_state::<crate::longrec::LongRecording>().map(|l| l.status()).unwrap_or_default();
+    let rec_clock = crate::longrec::clock(lr.elapsed as u64);
+    let _ = tray.set_icon(icon(st.state == RecState::Recording || (lr.active && !lr.paused), paused && !lr.active));
     let live = app.try_state::<crate::stream::Streaming>().map(|s| s.status()).unwrap_or_default();
     let tip = match st.state {
         _ if live.state == crate::stream::StreamState::Live => format!("Glint · Live on {}", live.service),
+        _ if lr.active && lr.paused => format!("Glint · Recording paused at {rec_clock}"),
+        _ if lr.active => format!("Glint · Recording {rec_clock}"),
         RecState::Recording => format!("Glint · Recording · last {}s · {} saves", settings.clip_length, settings.hotkey),
         RecState::Paused => "Glint · Paused".to_string(),
         RecState::Starting => "Glint · Starting…".to_string(),
@@ -106,14 +120,15 @@ pub fn refresh(app: &AppHandle) {
         let _ = items.save.set_enabled(!paused);
         let on = app.try_state::<crate::stream::Streaming>().map(|s| s.is_on()).unwrap_or(false);
         let _ = items.stream.set_text(if on { "End stream" } else { "Go live" });
-        let lr = app.try_state::<crate::longrec::LongRecording>().map(|l| l.status()).unwrap_or_default();
         let _ = items.record.set_text(if lr.finishing {
-            "Saving recording…"
+            "Saving recording…".to_string()
         } else if lr.active {
-            "Stop recording"
+            format!("Stop recording ({rec_clock})")
         } else {
-            "Start recording"
+            "Start recording".to_string()
         });
-        let _ = items.record.set_enabled(!lr.finishing && (lr.active || st.state == RecState::Recording));
+        let _ = items.record.set_enabled(!lr.finishing);
+        let _ = items.record_pause.set_text(if lr.paused { "Resume recording" } else { "Pause recording" });
+        let _ = items.record_pause.set_enabled(lr.active);
     }
 }

@@ -6,9 +6,10 @@
 // exports are shared with Windows. Shortcuts become Hyprland binds
 // (`linux/hotkeys.rs`). The webcam is drawn in by gpu-screen-recorder
 // (`linux/camera.rs`, placed with the layout editor in `linux/layout.rs`) and
-// streaming is a second gpu-screen-recorder (`linux/stream.rs`). Long
-// recordings and the crosshair are Windows-only for now: the UI hides them on
-// Linux, and their commands answer with "not on Linux yet".
+// streaming is a second gpu-screen-recorder (`linux/stream.rs`), and so is a
+// recording (`linux/longrec.rs`, Start / Stop / Pause like OBS). The crosshair
+// is Windows-only for now: the UI hides it on Linux, and its commands answer
+// with "not on Linux yet".
 
 mod export;
 mod library;
@@ -500,6 +501,12 @@ async fn toggle_recording(app: AppHandle) -> Result<bool, String> {
 #[tauri::command]
 async fn record_toggle(app: AppHandle) -> Result<RecordingStatus, String> {
     tauri::async_runtime::spawn_blocking(move || longrec::toggle(&app)).await.map_err(|e| e.to_string())?
+}
+
+/// Pauses or resumes the running recording.
+#[tauri::command]
+async fn record_pause(app: AppHandle) -> Result<RecordingStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || longrec::toggle_pause(&app)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -998,6 +1005,7 @@ fn main() {
             cleanup_now,
             toggle_recording,
             record_toggle,
+            record_pause,
             recording_status,
             layout_camera,
             stream_toggle,

@@ -41,6 +41,7 @@
   let liveAt = $state(Date.now());
   $effect(() => {
     void rec.elapsed;
+    void rec.paused;
     recAt = Date.now();
   });
   $effect(() => {
@@ -52,7 +53,7 @@
     const t = setInterval(() => (now = Date.now()), 500);
     return () => clearInterval(t);
   });
-  const recSecs = $derived(rec.active ? rec.elapsed + Math.max(0, now - recAt) / 1000 : 0);
+  const recSecs = $derived(rec.active ? rec.elapsed + (rec.paused ? 0 : Math.max(0, now - recAt) / 1000) : 0);
   const liveSecs = $derived(live.state === "live" ? live.elapsed + Math.max(0, now - liveAt) / 1000 : 0);
   const onAir = $derived(live.state === "live" || live.state === "connecting" || live.state === "reconnecting");
   const clock = (secs: number) => {
@@ -86,10 +87,15 @@
 
   <div class="foot">
     {#if rec.active || rec.finishing}
-      <button class="live rec-pill" title="Recording. Open Home to stop." onclick={() => app.go("home")}>
+      <button
+        class="live rec-pill"
+        class:waiting={rec.paused}
+        title={rec.paused ? "Recording paused. Open Home to resume or stop." : "Recording. Open Home to pause or stop."}
+        onclick={() => app.go("home")}
+      >
         <span class="dot" aria-hidden="true"></span>
         {#if rec.finishing}<span>Saving recording…</span>
-        {:else}<span class="tag">Rec</span><span class="num">{clock(recSecs)}</span>{/if}
+        {:else}<span class="tag">{rec.paused ? "Paused" : "Rec"}</span><span class="num">{clock(recSecs)}</span>{/if}
       </button>
     {/if}
     {#if onAir}
@@ -109,7 +115,7 @@
     {/if}
     <button
       class="rec"
-      title={st === "paused" ? "Resume recording" : "Pause recording"}
+      title={st === "paused" ? "Resume clipping" : "Pause clipping"}
       disabled={st !== "recording" && st !== "paused"}
       onclick={() => app.togglePause()}
     >

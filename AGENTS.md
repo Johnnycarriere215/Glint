@@ -136,11 +136,22 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
 - **Streaming** (`linux/stream.rs`): its own gpu-screen-recorder (`-c flv`, CBR, `-s WxH`
   with the camera placed in those pixels). Live = bytes acked on its socket (`ss -tinpH`).
   The key is in `stream-key` (0600). Retries 5 times, then gives up with a reason.
-- **Recordings** (`linux/longrec.rs`): `start-replay-recording` / `stop-replay-recording`
-  on the replay's own socket (`-ro` folder), so clips keep working and there's no second
-  capture. Settings changes that would restart the recorder wait until it ends; pause and
-  quit save it first. "Record whole game sessions" (`playtime.rs`) starts one when a game
-  is in front and saves it a minute after, without the idle tail.
+- **Recordings** (`linux/longrec.rs`), OBS-style Start / Stop / Pause: a recording is its
+  own gpu-screen-recorder (like the stream), not the replay's `-ro` recording, because replay
+  mode can't pause and shares the replay's bitrate, size and container. Settings >
+  Recordings: `recQuality` ("clips" = the clip CBR bitrate, else `-bm qp -q high|very_high|ultra`,
+  default very_high), `recHeight` (0 = the display's size, else `-s`), `recFormat`
+  (mp4/mkv/mov, from the `-o` extension) and `recDir` ("" = the clips folder). Pause is
+  `set-paused` on its own `-ipc` socket (`<app>-rec.sock`); paused time isn't counted. The file
+  is written straight into the folder as `Recording … (in progress).<ext>`, then remuxed
+  (stream copy, volume sliders applied to audio only) to the clip name with track titles and
+  metadata; if the remux fails the raw file is kept under the final name. Only MP4 recordings
+  show in the Library (it reads MP4 only). The camera moves to the recording while it runs
+  (holder order in `camera.rs`: stream > recording > layout editor > replay); a camera error
+  right after the start restarts it once without the camera. It keeps running while clipping
+  is paused; quit saves it first. The tray shows the timer and Pause / Resume; keybind
+  `recpause` runs `glint --pause-record`. "Record whole game sessions" (`playtime.rs`) starts
+  one when a game is in front and saves it a minute after, without the idle tail.
 - **More on Linux only:** screenshots (grim → `<clips>/Screenshots`), moment markers
   (`linux/markers.rs`, `glint_markers` metadata; the Player shows them and jumps with `,`
   `.`), "save the last N seconds" (Home menu, tray, keybinds), vertical/square export with

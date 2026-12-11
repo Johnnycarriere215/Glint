@@ -6,8 +6,9 @@
 //! program at a time, so exactly one thing holds it:
 //!
 //! 1. the stream, while live (clips keep working, without the camera);
-//! 2. otherwise the layout editor's live preview, while it's open;
-//! 3. otherwise the replay buffer, when the webcam is on.
+//! 2. otherwise a recording, while one runs (`longrec.rs`);
+//! 3. otherwise the layout editor's live preview, while it's open;
+//! 4. otherwise the replay buffer, when the webcam is on.
 //!
 //! The recorder asks [`Camera::for_replay`] each time it builds its command
 //! line, and whoever changes the holder calls `Recorder::apply()`.
@@ -153,6 +154,7 @@ struct Preview {
 pub struct Camera {
     editing: AtomicBool,
     streaming: AtomicBool,
+    recording: AtomicBool,
     /// Set when the replay buffer couldn't open the camera; cleared when the
     /// webcam settings change or the camera is handed back.
     failed: Mutex<Option<String>>,
@@ -163,7 +165,7 @@ pub struct Camera {
 impl Camera {
     /// The camera source for the replay buffer, or None if it shouldn't have it.
     pub fn for_replay(&self, s: &Settings, cams: &[CameraInfo]) -> Option<CameraInfo> {
-        if !s.webcam || self.editing.load(Ordering::Relaxed) || self.streaming.load(Ordering::Relaxed) {
+        if !s.webcam || self.editing.load(Ordering::Relaxed) || self.streaming() || self.recording() {
             return None;
         }
         if self.failed.lock().is_some() {
@@ -188,6 +190,20 @@ impl Camera {
 
     pub fn streaming(&self) -> bool {
         self.streaming.load(Ordering::Relaxed)
+    }
+
+    /// A recording holds the camera (unless the stream has it).
+    pub fn set_recording(&self, on: bool) {
+        self.recording.store(on, Ordering::Relaxed);
+    }
+
+    pub fn recording(&self) -> bool {
+        self.recording.load(Ordering::Relaxed)
+    }
+
+    /// The layout editor's preview holds the camera.
+    pub fn editing(&self) -> bool {
+        self.editing.load(Ordering::Relaxed)
     }
 
     pub fn fail(&self, msg: &str) {

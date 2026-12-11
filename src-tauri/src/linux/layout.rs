@@ -76,11 +76,11 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
     let (_, mons) = monitors::enumerate();
     let mon = monitors::resolve(&mons, &s.monitor).ok_or("No display found")?.clone();
 
-    // Borrow the camera for the live preview (unless the stream has it).
+    // Borrow the camera for the live preview (unless a stream or recording has it).
     let cam = app.state::<Camera>();
     cam.set_editing(true);
     app.state::<Arc<Recorder>>().apply();
-    if !cam.streaming() {
+    if !cam.streaming() && !cam.recording() {
         if let Some(dev) = camera::device(&s, &camera::list()) {
             cam.start_preview(&dev.id);
         }
@@ -122,7 +122,7 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
 /// Shows another camera in the editor's preview (the choice is saved with the layout).
 pub fn preview_camera(app: &AppHandle, device: &str) {
     let cam = app.state::<Camera>();
-    if cam.streaming() {
+    if cam.streaming() || cam.recording() {
         return;
     }
     let mut s = app.state::<SettingsStore>().get();

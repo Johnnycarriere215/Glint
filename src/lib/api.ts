@@ -29,7 +29,7 @@ export interface CameraInfo {
   name: string;
 }
 
-export type BindAction = "save" | "marker" | "record" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "crosshair" | "show" | "library";
+export type BindAction = "save" | "marker" | "record" | "recpause" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "crosshair" | "show" | "library";
 export type CrosshairStyle = "cross" | "crossdot" | "dot" | "circle" | "t";
 
 export type StreamService = "twitch" | "youtube" | "custom";
@@ -43,7 +43,19 @@ export interface RecordingStatus {
   downscaled: boolean;
   /** Stopped and being written. */
   finishing: boolean;
+  /** Linux: paused (the paused time isn't recorded or counted). */
+  paused?: boolean;
+  /** Linux: the webcam is in this recording. */
+  camera?: boolean;
+  /** Linux: video size and container of the running recording. */
+  width?: number;
+  height?: number;
+  format?: string;
 }
+
+/** Linux recording containers, quality levels and heights (0 = the display's size). */
+export type RecFormat = "mp4" | "mkv" | "mov";
+export type RecQuality = "clips" | "high" | "very_high" | "ultra";
 
 export type StreamState = "off" | "connecting" | "live" | "reconnecting" | "error";
 
@@ -121,6 +133,11 @@ export interface Settings {
   saveSound: boolean;
   /** Linux: record each game session automatically. */
   autoRecordGames: boolean;
+  /** Linux recordings (Start / Stop recording): container, folder ("" = clips folder), quality, height (0 = full). */
+  recFormat: RecFormat;
+  recDir: string;
+  recQuality: RecQuality;
+  recHeight: number;
   /** Linux storage limits; 0 is off. */
   cleanupGb: number;
   cleanupDays: number;
@@ -383,6 +400,8 @@ export const api = {
   /** Starts or stops a plain recording. */
   record: () => invoke<RecordingStatus>("record_toggle"),
   recordingStatus: () => invoke<RecordingStatus>("recording_status"),
+  /** Linux: pauses or resumes the running recording. */
+  recordPause: () => invoke<RecordingStatus>("record_pause"),
   /** Goes live or ends the stream. */
   stream: () => invoke<StreamStatus>("stream_toggle"),
   streamStatus: () => invoke<StreamStatus>("stream_status"),
