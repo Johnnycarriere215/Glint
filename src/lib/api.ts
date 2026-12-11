@@ -415,8 +415,9 @@ export const api = {
   screenshot: () => invoke<void>("take_screenshot"),
   rename: (path: string, name: string) => invoke<ClipInfo>("rename_clip", { path, name }),
   remove: (path: string) => invoke<void>("delete_clip", { path }),
-  trim: (path: string, start: number, end: number, muteDesktop: boolean, muteMic: boolean) =>
-    invoke<TrimResult>("trim_clip", { path, start, end, muteDesktop, muteMic }),
+  /** On Linux the trimmed file replaces the original (sent to the Recycle Bin) unless `keep`. */
+  trim: (path: string, start: number, end: number, muteDesktop: boolean, muteMic: boolean, keep = false) =>
+    invoke<TrimResult>("trim_clip", { path, start, end, muteDesktop, muteMic, keep }),
   setMeters: (active: boolean) => invoke<void>("set_meters", { active }),
   suspendHotkey: (suspended: boolean) => invoke<void>("suspend_hotkey", { suspended }),
   toastDone: () => invoke<void>("toast_done"),

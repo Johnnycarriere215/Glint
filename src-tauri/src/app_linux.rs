@@ -713,12 +713,16 @@ fn delete_clip(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn trim_clip(app: AppHandle, path: String, start: f64, end: f64, mute_desktop: bool, mute_mic: bool) -> Result<clip::TrimResult, String> {
+async fn trim_clip(app: AppHandle, path: String, start: f64, end: f64, mute_desktop: bool, mute_mic: bool, keep: Option<bool>) -> Result<clip::TrimResult, String> {
     let p = ensure_clip(&app, &path)?;
     let a2 = app.clone();
-    let r = tauri::async_runtime::spawn_blocking(move || clip::trim(&a2, &p, start, end, mute_desktop, mute_mic))
+    let p2 = p.clone();
+    let mut r = tauri::async_runtime::spawn_blocking(move || clip::trim(&a2, &p2, start, end, mute_desktop, mute_mic))
         .await
         .map_err(|e| e.to_string())??;
+    if !keep.unwrap_or(false) {
+        r.clip = replace_original(&app, &p, r.clip);
+    }
     let _ = app.emit("clips-changed", ());
     Ok(r)
 }
@@ -727,11 +731,43 @@ async fn trim_clip(app: AppHandle, path: String, start: f64, end: f64, mute_desk
 async fn edit_clip(app: AppHandle, path: String, req: edit::Request) -> Result<ClipInfo, String> {
     let p = ensure_clip(&app, &path)?;
     let a2 = app.clone();
-    let c = tauri::async_runtime::spawn_blocking(move || edit::edit(&a2, &p, &req))
+    let p2 = p.clone();
+    let c = tauri::async_runtime::spawn_blocking(move || edit::edit(&a2, &p2, &req))
         .await
         .map_err(|e| e.to_string())??;
+    let c = replace_original(&app, &p, c);
     let _ = app.emit("clips-changed", ());
     Ok(c)
+}
+
+/// After a trim or edit, the new file takes the original's place: the original
+/// goes to the Recycle Bin and the new file gets its name (and star). Videos
+/// opened from outside the clips folder are left alone, as are files the new
+/// one didn't land next to.
+fn replace_original(app: &AppHandle, orig: &std::path::Path, new: ClipInfo) -> ClipInfo {
+    let lib = app.state::<Library>();
+    let np = PathBuf::from(&new.path);
+    if lib.is_opened(orig) || np.parent() != orig.parent() || crate::util::same_path(&np, orig) {
+        return new;
+    }
+    let name = orig.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let fav = lib.is_favorite(orig);
+    if let Err(e) = lib.delete(orig) {
+        log::warn!("couldn't replace {}: {e}", orig.display());
+        return new;
+    }
+    let np = match lib.rename(&np, &name) {
+        Ok(p) => p,
+        Err(e) => {
+            log::warn!("couldn't give {} the original name: {e}", np.display());
+            np
+        }
+    };
+    if fav {
+        lib.set_favorite(&np, true);
+    }
+    log::info!("replaced {} (original moved to the Recycle Bin)", orig.display());
+    lib.info(&np).unwrap_or(new)
 }
 
 /// Opens any video file in the Player (a file picked, dropped or passed to

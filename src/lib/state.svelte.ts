@@ -271,6 +271,12 @@ class AppState {
     }
   }
 
+  /** A trim or edit finished: it either replaced `from` (same path, new file) or is a new clip. */
+  clipSaved(from: string, clip: ClipInfo) {
+    if (clip.path === from) this.clipRenamed(from, clip);
+    else this.upsertClip(clip);
+  }
+
   clipDeleted(path: string) {
     this.clips = this.clips.filter((c) => c.path !== path);
     if (this.playing?.path === path) this.playing = null;

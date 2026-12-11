@@ -70,7 +70,7 @@
         </div>
       {/key}
       {#if app.playing}
-        {#key app.playing.path}
+        {#key `${app.playing.path}:${app.playing.modified}`}
           <Player clip={app.playing} />
         {/key}
       {/if}

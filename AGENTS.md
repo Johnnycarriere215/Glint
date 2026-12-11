@@ -149,6 +149,10 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
 - **Editing** (`linux/edit.rs`): the Player's Edit panel (keep or cut out the selection,
   speed, volume, fades, crop, rotate, mirror, reverse) re-encodes to `<name> (edited).mp4`;
   plain trims still go through `clip::trim` (lossless on a keyframe). Split = two trims.
+  On Linux a trim or edit replaces the original (`replace_original` in `app_linux.rs`: the original
+  goes to the trash, the new file takes its name and star); `trim_clip`'s `keep` skips that. Split
+  makes two halves with `keep` and then trashes the original. Videos opened from outside the
+  clips folder are never replaced.
   Timeline zoom is front-end only (`vs`/`ve` view window in `Player.svelte`).
 - **Any video:** `open_video` (Library "Open video", a file dropped on the window, or
   `glint <file>` / the .desktop `MimeType` Open With). MP4/MOV play in place

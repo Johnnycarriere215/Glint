@@ -1,7 +1,7 @@
 {
   "name": "glint",
   "private": true,
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Glint — a fast, glassy Windows clip recorder.",
   "type": "module",
   "license": "MIT",

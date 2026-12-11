@@ -161,8 +161,8 @@
         muteMic,
         reverse: ed.reverse,
       });
-      app.upsertClip(c);
-      app.flash(`Saved “${c.name}”`);
+      app.clipSaved(clip.path, c);
+      app.flash(c.path === clip.path ? `Saved your edit to “${c.name}”` : `Saved “${c.name}”`);
     } catch (e) {
       app.flash(errText(e), "error");
     } finally {
@@ -184,10 +184,19 @@
     splitting = true;
     const at = current;
     try {
-      const a = await api.trim(clip.path, 0, at, muteDesktop, muteMic);
+      const a = await api.trim(clip.path, 0, at, muteDesktop, muteMic, true);
       app.upsertClip(a.clip);
-      const b = await api.trim(clip.path, at, duration, muteDesktop, muteMic);
+      const b = await api.trim(clip.path, at, duration, muteDesktop, muteMic, true);
       app.upsertClip(b.clip);
+      const orig = clip.path;
+      const dir = (p: string) => p.slice(0, p.lastIndexOf("/"));
+      if (app.platform === "linux" && dir(a.clip.path) === dir(orig)) {
+        // The two halves replace the original, which goes to the Recycle Bin
+        // (a video opened from elsewhere is left where it was).
+        await api.remove(orig).catch(() => {});
+        app.clipDeleted(orig);
+        app.playing = a.clip;
+      }
       app.flash(`Split at ${preciseTime(at)} into “${a.clip.name}” and “${b.clip.name}”`);
     } catch (e) {
       app.flash(errText(e), "error");
@@ -368,8 +377,8 @@
     saving = true;
     try {
       const r = await api.trim(clip.path, start, end, muteDesktop, muteMic);
-      app.upsertClip(r.clip);
-      app.flash(`Saved “${r.clip.name}”${r.lossless ? " · lossless" : ""}`);
+      app.clipSaved(clip.path, r.clip);
+      app.flash(`${r.clip.path === clip.path ? "Trimmed" : "Saved"} “${r.clip.name}”${r.lossless ? " · lossless" : ""}`);
     } catch (e) {
       app.flash(errText(e), "error");
     } finally {
@@ -818,7 +827,7 @@
         >
           {#if gifing}<LoaderCircle size={14} class="spin" />{/if}GIF
         </button>
-        <button class="btn primary sm" disabled={!changed || saving || savingEdit} onclick={save} title="Saves a new file; the original is kept (Ctrl+S)">
+        <button class="btn primary sm" disabled={!changed || saving || savingEdit} onclick={save} title={app.platform === "linux" ? "Replaces the clip; the original goes to the Recycle Bin (Ctrl+S)" : "Saves a new file; the original is kept (Ctrl+S)"}>
           {#if saving || savingEdit}<LoaderCircle size={14} class="spin" />Saving…{:else if edited}<SlidersHorizontal size={14} />Save edit{:else}<Scissors size={14} />Save trim{/if}
         </button>
       </div>
