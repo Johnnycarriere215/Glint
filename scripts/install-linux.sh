@@ -28,11 +28,12 @@ Type=Application
 Name=Glint
 GenericName=Clip recorder
 Comment=Keeps the last moments of your screen; press F8 to save them
-Exec=$prefix/bin/glint
+Exec=$prefix/bin/glint %f
 Icon=glint
 Terminal=false
 Categories=AudioVideo;Video;Recorder;
-Keywords=clip;replay;record;screen;
+Keywords=clip;replay;record;screen;trim;edit;video;
+MimeType=video/mp4;video/x-m4v;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/x-flv;video/mp2t;video/x-ms-wmv;video/mpeg;video/ogg;video/3gpp;
 StartupWMClass=glint
 Actions=save;quit;
 

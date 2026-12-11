@@ -246,7 +246,8 @@ pub fn trim(app: &AppHandle, path: &Path, start: f64, end: f64, mute_desktop: bo
     let start = key.unwrap_or(start);
     let dur = end - start;
 
-    let dir = path.parent().ok_or("Invalid path")?;
+    let dir = crate::edit::out_dir(app, path);
+    let dir = dir.as_path();
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Glint clip".into());
     let saver = app.state::<Saver>();
     let out = saver.reserve(dir, &format!("{stem} (trimmed)"));

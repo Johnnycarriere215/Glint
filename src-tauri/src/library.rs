@@ -91,6 +91,8 @@ pub struct Library {
     index: Mutex<Vec<String>>,
     cache: Mutex<HashMap<String, (u64, i64, Mp4Info)>>,
     jobs: (Mutex<usize>, Condvar),
+    /// Videos from elsewhere opened in the Player this session (not listed).
+    opened: Mutex<Vec<PathBuf>>,
 }
 
 impl Library {
@@ -111,6 +113,7 @@ impl Library {
             index: Mutex::new(index),
             cache: Mutex::new(HashMap::new()),
             jobs: (Mutex::new(0), Condvar::new()),
+            opened: Mutex::new(Vec::new()),
         }
     }
 
@@ -167,8 +170,24 @@ impl Library {
         self.save_index(&idx);
     }
 
+    /// Lets the Player and editor act on a video from outside the clips folder.
+    pub fn open_external(&self, path: &Path) {
+        let mut o = self.opened.lock();
+        if !o.iter().any(|x| util::same_path(x, path)) {
+            o.push(path.to_path_buf());
+        }
+    }
+
+    /// True if `path` was opened from elsewhere (see [`Self::open_external`]).
+    pub fn is_opened(&self, path: &Path) -> bool {
+        self.opened.lock().iter().any(|x| util::same_path(x, path))
+    }
+
     /// True if `path` is a clip this library may act on.
     pub fn is_clip(&self, path: &Path, output_dir: &Path) -> bool {
+        if path.is_file() && self.is_opened(path) {
+            return true;
+        }
         let is_mp4 = path.extension().map(|e| e.eq_ignore_ascii_case("mp4")).unwrap_or(false);
         if !is_mp4 || !path.is_file() {
             return false;

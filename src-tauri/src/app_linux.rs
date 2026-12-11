@@ -21,6 +21,8 @@ mod camera;
 mod cleanup;
 #[path = "linux/clip.rs"]
 mod clip;
+#[path = "linux/edit.rs"]
+mod edit;
 #[path = "linux/game.rs"]
 mod game;
 #[path = "linux/hotkeys.rs"]
@@ -722,6 +724,34 @@ async fn trim_clip(app: AppHandle, path: String, start: f64, end: f64, mute_desk
 }
 
 #[tauri::command]
+async fn edit_clip(app: AppHandle, path: String, req: edit::Request) -> Result<ClipInfo, String> {
+    let p = ensure_clip(&app, &path)?;
+    let a2 = app.clone();
+    let c = tauri::async_runtime::spawn_blocking(move || edit::edit(&a2, &p, &req))
+        .await
+        .map_err(|e| e.to_string())??;
+    let _ = app.emit("clips-changed", ());
+    Ok(c)
+}
+
+/// Opens any video file in the Player (a file picked, dropped or passed to
+/// `glint <file>`).
+#[tauri::command]
+async fn open_video(app: AppHandle, path: String) -> Result<ClipInfo, String> {
+    let p = PathBuf::from(match path.strip_prefix("file://") {
+        Some(u) => media::percent_decode(u).ok_or("That isn't a file path")?,
+        None => path,
+    });
+    let a2 = app.clone();
+    let c = tauri::async_runtime::spawn_blocking(move || edit::open(&a2, &p))
+        .await
+        .map_err(|e| e.to_string())??;
+    allow_asset_dir(&app, Path::new(&c.path).parent().unwrap_or(Path::new(".")));
+    let _ = app.emit("clips-changed", ());
+    Ok(c)
+}
+
+#[tauri::command]
 fn set_meters(app: AppHandle, active: bool) {
     app.state::<Arc<meters::Meters>>().set(&app, active);
 }
@@ -817,6 +847,8 @@ fn shutdown(app: &AppHandle) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // `glint <video>` with Glint not running yet: open it once the window is up.
+    let mut open_at_start: Option<String> = None;
     // `glint --save` and friends: hand the command to the running Glint and exit.
     if let Some(cmd) = ipc::command_from_args(&args) {
         match ipc::send(&cmd) {
@@ -830,7 +862,7 @@ fn main() {
                 eprintln!("glint: Glint isn't running, so there's nothing to save. Start it first.");
                 std::process::exit(1);
             }
-            Err(_) => {} // `--show` with nothing running: start Glint.
+            Err(_) => open_at_start = cmd.strip_prefix("open ").map(|p| format!("open:{p}")), // start Glint
         }
     } else if util::profile().is_none() && ipc::send("show").is_ok() {
         // Already running: a plain launch just opens its window.
@@ -892,6 +924,8 @@ fn main() {
                     h2.state::<SettingsStore>().update(|s| s.first_run_done = true);
                 });
                 window::show_main(&handle);
+            } else if open_at_start.is_some() {
+                window::show_main_at(&handle, open_at_start.clone());
             } else if !launched_by_autostart {
                 window::show_main(&handle);
             } else {
@@ -956,6 +990,8 @@ fn main() {
             rename_clip,
             delete_clip,
             trim_clip,
+            edit_clip,
+            open_video,
             set_meters,
             suspend_hotkey,
             toast_done,

@@ -2,7 +2,7 @@
 //! compositor binds the key and runs `glint --save`, which hands the command
 //! to the running Glint over `$XDG_RUNTIME_DIR/glint.sock` and exits at once.
 //!
-//! Protocol: one line per connection (`save`, `save 15`, `show`, `library`,
+//! Protocol: one line per connection (`save`, `save 15`, `show`, `library`, `open <path>`,
 //! `pause`, `quit`), answered with `ok` or `error: …`.
 
 use std::io::{BufRead, BufReader, Write};
@@ -35,6 +35,15 @@ pub fn command_from_args(args: &[String]) -> Option<String> {
             "--screenshot" => return Some("screenshot".into()),
             "--marker" => return Some("marker".into()),
             "--quit" => return Some("quit".into()),
+            // `glint video.mkv` (a file manager's "Open with Glint").
+            other if !other.starts_with("--") => {
+                let p = other.strip_prefix("file://").and_then(crate::media::percent_decode).unwrap_or_else(|| other.to_string());
+                let p = std::path::Path::new(&p);
+                if p.is_file() {
+                    let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                    return Some(format!("open {}", abs.display()));
+                }
+            }
             _ => {}
         }
     }
@@ -139,6 +148,12 @@ fn handle(app: &AppHandle, cmd: &str) -> String {
             crate::screenshot::request(app);
             "ok".into()
         }
+        "open" => {
+            let path = cmd.strip_prefix("open").unwrap_or("").trim().to_string();
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || crate::window::show_main_at(&a, Some(format!("open:{path}"))));
+            "ok".into()
+        }
         "quit" => {
             log::info!("quit requested over the control socket");
             app.exit(0);
@@ -163,5 +178,8 @@ mod tests {
         assert_eq!(command_from_args(&a(&["glint", "--toggle-mic"])).as_deref(), Some("mic"));
         assert_eq!(command_from_args(&a(&["glint", "--quit"])).as_deref(), Some("quit"));
         assert_eq!(command_from_args(&a(&["glint", "--autostart"])), None);
+        assert_eq!(command_from_args(&a(&["glint", "/no/such/video.mp4"])), None);
+        let here = std::env::current_dir().unwrap().join("Cargo.toml");
+        assert_eq!(command_from_args(&a(&["glint", here.to_str().unwrap()])), Some(format!("open {}", here.display())));
     }
 }

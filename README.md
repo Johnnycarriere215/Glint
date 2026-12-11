@@ -165,6 +165,11 @@ On Linux Glint also does:
   TikTok and Reels (with your facecam on top, and slow motion).
 - **Storage limits** that move old clips to the Trash (starred clips stay), and a readout of what
   recording costs.
+- **Editing:** cut a part out of the middle, split at the playhead, zoom the timeline, and change
+  speed, volume, fades, crop, rotation, mirror or play backwards. Edits save as a new file.
+- **Any video**, not just clips: click Open video, drop a file onto Glint, or choose Open With > Glint
+  in your file manager. MKV, WebM, AVI and others are copied into an MP4 first.
+- **Drag clips out** of the Library or Player straight into Discord, a browser, a folder or an editor.
 
 Each action can have its own shortcut: `glint --save [seconds]`, `--marker`, `--toggle-record`,
 `--toggle-stream`, `--screenshot`, `--toggle-webcam`, `--toggle-mic`, `--toggle-pause`, `--show`,

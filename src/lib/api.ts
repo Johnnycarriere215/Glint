@@ -199,6 +199,49 @@ export interface ClipInfo {
   favorite: boolean;
 }
 
+/** Small edits saved as `<name> (edited).mp4` (Linux). */
+export interface EditRequest {
+  start: number;
+  end: number;
+  /** Remove the selection and keep what's around it. */
+  cut: boolean;
+  speed: number;
+  /** 0–3 (1 = unchanged). */
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  /** "" (original), "16:9", "9:16", "1:1", "4:5", "4:3", "21:9". */
+  crop: string;
+  rotate: number;
+  flip: boolean;
+  muteDesktop: boolean;
+  muteMic: boolean;
+  reverse: boolean;
+}
+
+/** file:// URIs for paths, as other apps expect them in a drag. */
+export function fileUris(paths: string[]): string[] {
+  return paths.map((p) => "file://" + p.split("/").map(encodeURIComponent).join("/"));
+}
+
+/** True while a clip is being dragged out of Glint (so dropping it back is ignored). */
+export let draggingOut = false;
+
+/** Fills a drag so the clips can be dropped into any app (chat, folder, editor). */
+export function dragClips(e: DragEvent, paths: string[], image?: Element | null) {
+  if (!e.dataTransfer || !paths.length) return;
+  e.dataTransfer.effectAllowed = "copy";
+  e.dataTransfer.setData("text/uri-list", fileUris(paths).join("\r\n"));
+  e.dataTransfer.setData("text/plain", paths.join("\n"));
+  e.dataTransfer.setData("application/x-glint-clips", JSON.stringify(paths));
+  draggingOut = true;
+  // dragend reaches the document even if the card was re-rendered meanwhile.
+  document.addEventListener("dragend", () => (draggingOut = false), { once: true, capture: true });
+  if (image instanceof HTMLImageElement && image.complete && image.naturalWidth) {
+    e.dataTransfer.setDragImage(image, image.width / 2, image.height / 2);
+  }
+}
+
 export interface SocialRequest {
   start: number;
   end: number;
@@ -324,6 +367,9 @@ export const api = {
   saveClip: () => invoke<void>("save_clip"),
   /** Linux: a vertical / square copy of a clip's selection. */
   exportSocial: (path: string, req: SocialRequest) => invoke<ClipInfo>("export_social", { path, req }),
+  editClip: (path: string, req: EditRequest) => invoke<ClipInfo>("edit_clip", { path, req }),
+  /** Opens any video (path or file:// URI) for playing and editing. */
+  openVideo: (path: string) => invoke<ClipInfo>("open_video", { path }),
   /** Linux: CPU (% of one core) and memory (MB) of the recorder and of Glint. */
   recorderLoad: () =>
     invoke<{ recorderCpu: number; recorderMb: number; glintCpu: number; glintMb: number; cores: number }>("recorder_load"),

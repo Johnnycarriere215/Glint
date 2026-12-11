@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "./lib/state.svelte";
-  import { api, errText } from "./lib/api";
+  import { api, errText, draggingOut } from "./lib/api";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import FileVideo from "@lucide/svelte/icons/file-video";
   import { rise } from "./lib/motion";
   import TitleBar from "./components/TitleBar.svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -16,11 +18,36 @@
 
   let failed = $state<string | null>(null);
 
+  // A video dropped onto Glint opens in the Player (Linux: the window hands over the paths).
+  const VIDEO = /\.(mp4|m4v|mov|mkv|webm|avi|flv|ts|mts|m2ts|wmv|mpg|mpeg|ogv|3gp)$/i;
+  let dropping = $state(false);
+
   onMount(() => {
     app.init().catch((e) => {
       failed = errText(e);
       api.log("error", `bootstrap: ${failed}`);
     });
+    if (navigator.userAgent.includes("Windows")) return;
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      // Our own clip dragged back over Glint: nothing to open.
+      if (draggingOut) return;
+      if (p.type === "enter") dropping = p.paths.some((x) => VIDEO.test(x));
+      else if (p.type === "leave") dropping = false;
+      else if (p.type === "drop") {
+        dropping = false;
+        const videos = p.paths.filter((x) => VIDEO.test(x));
+        if (!videos.length) {
+          if (p.paths.length) app.flash("Drop a video file to open it", "error");
+          return;
+        }
+        app.openVideo(videos[0]);
+        if (videos.length > 1) app.flash("Opened the first video. Drop one at a time to edit each.");
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
   });
 </script>
 
@@ -55,6 +82,16 @@
     {/if}
 
     {#if app.ready}<ClipActions />{/if}
+
+    {#if dropping}
+      <div class="dropzone" transition:rise={{ y: 0, duration: 140 }}>
+        <div class="drop-card">
+          <FileVideo size={30} strokeWidth={1.5} />
+          <p class="heading">Drop to open in Glint</p>
+          <p class="caption">Watch it, trim it or edit it. The original isn't changed.</p>
+        </div>
+      </div>
+    {/if}
 
     {#if app.notice}
       <div class="notice {app.notice.tone}" role="status" transition:rise={{ y: 10, duration: 200 }}>
@@ -106,6 +143,32 @@
     align-items: center;
     padding: 40px;
     color: var(--text-2);
+  }
+
+  .dropzone {
+    position: absolute;
+    inset: 12px;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius);
+    border: 2px dashed var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, color-mix(in srgb, var(--pane) 85%, transparent));
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+
+  .drop-card {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    text-align: center;
+    color: var(--text);
+  }
+
+  .drop-card :global(svg) {
+    color: var(--accent);
+    margin-bottom: 4px;
   }
 
   .notice {

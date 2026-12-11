@@ -351,7 +351,12 @@
     {#if recent.length}
       <div class="grid">
         {#each recent as clip (clip.path)}
-          <ClipCard {clip} onopen={(c) => (app.playing = c)} oncontext={(e, c) => (app.clipMenu = { x: e.clientX, y: e.clientY, clip: c })} />
+          <ClipCard
+            {clip}
+            onopen={(c) => (app.playing = c)}
+            oncontext={(e, c) => (app.clipMenu = { x: e.clientX, y: e.clientY, clip: c })}
+            dragPaths={app.platform === "linux" ? () => [clip.path] : undefined}
+          />
         {/each}
       </div>
     {:else if app.clipsLoaded}

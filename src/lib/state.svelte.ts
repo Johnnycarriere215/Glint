@@ -102,7 +102,7 @@ class AppState {
     this.dark = b.dark;
     applyTheme(b.dark);
     applyAccent(b.settings.accent);
-    if (b.route) this.route = b.route as Route;
+    if (b.route) this.navigate(b.route);
 
     on("status", (s) => (this.status = s));
     on("recording", (r) => (this.recording = r));
@@ -127,10 +127,7 @@ class AppState {
       // The hidden window's WebView is suspended: catch up on anything missed.
       if (v) this.resync();
     });
-    on("navigate", (r) => {
-      this.playing = null;
-      this.route = r;
-    });
+    on("navigate", (r) => this.navigate(r));
     on("encoders-changed", async () => (this.encoders = await api.encoders()));
     on("clips-changed", () => this.loadClips());
     on("clip-saved", ({ clip }) => {
@@ -277,6 +274,30 @@ class AppState {
   clipDeleted(path: string) {
     this.clips = this.clips.filter((c) => c.path !== path);
     if (this.playing?.path === path) this.playing = null;
+  }
+
+  /** A route from the backend: a page, or "open:<path>" to play a video. */
+  navigate(r: string) {
+    if (r.startsWith("open:")) {
+      this.openVideo(r.slice(5));
+      return;
+    }
+    this.playing = null;
+    this.route = r as Route;
+  }
+
+  /** Opens any video file in the Player (picked, dropped, or `glint <file>`). */
+  async openVideo(path: string) {
+    const other = !/\.(mp4|m4v|mov)$/i.test(path.split("?")[0]);
+    if (other) this.flash("Opening… other formats are copied into an MP4 first");
+    try {
+      const clip = await api.openVideo(path);
+      this.queue = null;
+      this.playing = clip;
+      if (other) this.flash(`Copied into your clips as “${clip.name}”`);
+    } catch (e) {
+      this.flash(errText(e), "error");
+    }
   }
 
   go(route: Route) {

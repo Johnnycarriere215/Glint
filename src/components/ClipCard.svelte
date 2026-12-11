@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, fileUrl, type ClipInfo } from "../lib/api";
+  import { api, dragClips, fileUrl, type ClipInfo } from "../lib/api";
   import { duration, size, when, clock } from "../lib/format";
   import Film from "@lucide/svelte/icons/film";
   import Star from "@lucide/svelte/icons/star";
@@ -15,6 +15,7 @@
     onopen,
     oncontext,
     onselect,
+    dragPaths,
   }: {
     clip: ClipInfo;
     scrub?: boolean;
@@ -28,6 +29,8 @@
     oncontext?: (e: MouseEvent, clip: ClipInfo) => void;
     /** Ctrl/Shift-click, the tick box, or any click while selecting. */
     onselect?: (clip: ClipInfo, e: MouseEvent) => void;
+    /** The files a drag out of this card carries (drop into any app). */
+    dragPaths?: () => string[];
   } = $props();
 
   function click(e: MouseEvent) {
@@ -121,7 +124,12 @@
     e.preventDefault();
     oncontext?.(e, clip);
   }}
-  title={clip.name}
+  draggable={dragPaths ? "true" : undefined}
+  ondragstart={(e) => {
+    frame = -1;
+    dragClips(e, dragPaths?.() ?? [clip.path], el.querySelector(".thumb img"));
+  }}
+  title="{clip.name}{dragPaths ? ' · drag it into any app' : ''}"
 >
   <div
     class="thumb"

@@ -18,6 +18,8 @@
   import X from "@lucide/svelte/icons/x";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Film from "@lucide/svelte/icons/film";
+  import FileVideo from "@lucide/svelte/icons/file-video";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
   type Sort = "new" | "old" | "large" | "small";
   const SORTS: { value: Sort; label: string }[] = [
@@ -195,6 +197,15 @@
       searchEl?.select();
     }
   }
+
+  async function pickVideo() {
+    const path = await openDialog({
+      title: "Open a video",
+      multiple: false,
+      filters: [{ name: "Videos", extensions: ["mp4", "m4v", "mov", "mkv", "webm", "avi", "flv", "ts", "mts", "m2ts", "wmv", "mpg", "mpeg", "ogv", "3gp"] }],
+    }).catch(() => null);
+    if (typeof path === "string") app.openVideo(path);
+  }
 </script>
 
 <svelte:window onkeydown={key} />
@@ -246,6 +257,11 @@
         <Select label="Show" options={gameOptions} value={game} onchange={(v) => (game = v)} width={170} />
       {/if}
       <Select label="Sort" options={SORTS} value={sort} onchange={(v) => (sort = v)} width={150} />
+      {#if app.platform === "linux"}
+        <button class="btn sm" title="Open any video to watch, trim or edit it (or drop one onto Glint)" onclick={pickVideo}>
+          <FileVideo size={14} />Open video
+        </button>
+      {/if}
       <button class="icon-btn" title="Open folder" aria-label="Open clips folder" onclick={() => api.openFolder()}>
         <FolderOpen size={16} />
       </button>
@@ -277,6 +293,9 @@
                   app.playing = c;
                 }}
                 oncontext={(e, c) => (app.clipMenu = { x: e.clientX, y: e.clientY, clip: c })}
+                dragPaths={app.platform === "linux"
+                  ? () => (selected.includes(clip.path) && selected.length > 1 ? [...selected] : [clip.path])
+                  : undefined}
               />
             </div>
           {/each}

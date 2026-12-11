@@ -146,6 +146,16 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
   `.`), "save the last N seconds" (Home menu, tray, keybinds), vertical/square export with
   facecam (`linux/social.rs`), storage limits (`linux/cleanup.rs`, to the Trash, starred
   kept), and a CPU/memory readout (`linux/load.rs`).
+- **Editing** (`linux/edit.rs`): the Player's Edit panel (keep or cut out the selection,
+  speed, volume, fades, crop, rotate, mirror, reverse) re-encodes to `<name> (edited).mp4`;
+  plain trims still go through `clip::trim` (lossless on a keyframe). Split = two trims.
+  Timeline zoom is front-end only (`vs`/`ve` view window in `Player.svelte`).
+- **Any video:** `open_video` (Library "Open video", a file dropped on the window, or
+  `glint <file>` / the .desktop `MimeType` Open With). MP4/MOV play in place
+  (`Library::open_external` lets `ensure_clip` accept them for this run; edits land in the
+  clips folder); other containers are copied into an MP4 there first. The Linux main window
+  has `dragDropEnabled: true` (wry only takes uri-list drops, so in-page HTML5 drags still
+  work). Dragging clips *out* is HTML5 `text/uri-list` (`dragClips` in `api.ts`).
 - **Light in the background:** the hidden window's WebView is destroyed after 2 minutes in
   the tray (10 s after an autostart) and rebuilt on show (`window.rs`; a page to open is
   handed over through `bootstrap.route`). Glint's FFmpeg jobs run at nice 10 / idle I/O.
