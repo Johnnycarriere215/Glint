@@ -30,6 +30,13 @@ fn title_of(w: &serde_json::Value) -> Option<String> {
 
 /// The game in the foreground, if what's in front looks like one.
 pub fn foreground_game() -> Option<String> {
+    // Debug builds: GLINT_FAKE_GAME_FILE names a file holding "the game in front"
+    // (empty: none), so game features can be tested without a game.
+    #[cfg(debug_assertions)]
+    if let Some(p) = std::env::var_os("GLINT_FAKE_GAME_FILE") {
+        let g = std::fs::read_to_string(p).unwrap_or_default().trim().to_string();
+        return (!g.is_empty()).then_some(g);
+    }
     let w = active()?;
     looks_like_game(&w).then(|| title_of(&w)).flatten()
 }

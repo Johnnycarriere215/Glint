@@ -53,5 +53,6 @@ Installed Glint to $prefix/bin/glint.
 
 On Hyprland, Glint adds its shortcuts (F8 = save by default) as Hyprland binds while it
 runs; change them in Settings > Hotkeys. Elsewhere, bind keys to these commands yourself:
-  glint --save (or --save 15 for the last 15 s), --toggle-pause, --toggle-mic, --show, --library, --quit.
+  glint --save (or --save 15 for the last 15 s), --marker, --toggle-record, --toggle-stream,
+  --screenshot, --toggle-webcam, --toggle-pause, --toggle-mic, --show, --library, --quit.
 EOF

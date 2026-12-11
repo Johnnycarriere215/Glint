@@ -1,5 +1,9 @@
 //! Main window show/hide and theme on Linux (no Mica/acrylic: plain window).
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::SettingsStore;
@@ -18,12 +22,62 @@ pub fn apply_theme(app: &AppHandle) {
     let _ = app.emit("theme", if dark { "dark" } else { "light" });
 }
 
+/// How long the window may sit hidden in the tray before its WebView is freed.
+/// The page (~150-300 MB of WebKit memory) is rebuilt in well under a second when
+/// the window is shown again; recording, hotkeys, the tray and toasts never need it.
+/// (GLINT_RELEASE_AFTER=<seconds> overrides it, for testing.)
+fn release_after() -> Duration {
+    let secs = std::env::var("GLINT_RELEASE_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+    Duration::from_secs(secs)
+}
+
+/// Bumped on every show/hide, so a pending release can tell it's stale.
+static VISIBILITY: AtomicU64 = AtomicU64::new(0);
+/// A page to open when the window is rebuilt (the "navigate" event would be missed).
+static PENDING_ROUTE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The page the rebuilt window should open, once.
+pub fn take_pending_route() -> Option<String> {
+    PENDING_ROUTE.lock().take()
+}
+
+/// Shows the main window, rebuilding it if its WebView was released. `route` opens a page.
+pub fn show_main_at(app: &AppHandle, route: Option<String>) {
+    VISIBILITY.fetch_add(1, Ordering::AcqRel);
+    let w = match app.get_webview_window("main") {
+        Some(w) => {
+            if let Some(r) = route {
+                let _ = app.emit("navigate", r);
+            }
+            w
+        }
+        None => {
+            *PENDING_ROUTE.lock() = route;
+            match rebuild(app) {
+                Some(w) => w,
+                None => return,
+            }
+        }
+    };
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = app.emit("window-visibility", true);
+}
+
 pub fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        let _ = app.emit("window-visibility", true);
+    show_main_at(app, None);
+}
+
+fn rebuild(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    let cfg = app.config().app.windows.iter().find(|w| w.label == "main")?.clone();
+    log::debug!("rebuilding the main window");
+    match tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("couldn't rebuild the main window: {e}");
+            None
+        }
     }
 }
 
@@ -33,4 +87,24 @@ pub fn hide_main(app: &AppHandle) {
         let _ = w.hide();
         let _ = app.emit("window-visibility", false);
     }
+    release_later(app, release_after());
+}
+
+/// Frees the hidden window's WebView after `after`, unless it's shown again first.
+pub fn release_later(app: &AppHandle, after: Duration) {
+    let gen = VISIBILITY.fetch_add(1, Ordering::AcqRel) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        if VISIBILITY.load(Ordering::Acquire) != gen {
+            return;
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            if w.is_visible().unwrap_or(true) {
+                return;
+            }
+            log::info!("releasing the hidden window's WebView to save memory");
+            let _ = w.destroy();
+        }
+    });
 }

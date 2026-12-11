@@ -29,6 +29,12 @@ pub struct Mp4Info {
     pub audio_tracks: Vec<String>,
     /// The game the clip was made in (metadata key [`GAME_KEY`]).
     pub game: Option<String>,
+    /// Moments marked while playing, in seconds (metadata key [`MARKERS_KEY`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<f64>,
+    /// Where a webcam was drawn: [x, y, w, h] pixels (metadata key [`CAM_KEY`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<[u32; 4]>,
     /// Written by Glint (its video track is named "Glint Video").
     #[serde(skip)]
     pub glint: bool,
@@ -36,6 +42,21 @@ pub struct Mp4Info {
 
 /// MP4 metadata key holding the game name (written with `use_metadata_tags`).
 pub const GAME_KEY: &str = "glint_game";
+/// MP4 metadata key holding marked moments ("1.5,12.25", seconds).
+pub const MARKERS_KEY: &str = "glint_markers";
+/// MP4 metadata key holding the webcam's box ("x,y,w,h" pixels).
+pub const CAM_KEY: &str = "glint_cam";
+
+fn cam_from(meta: &[u8]) -> Option<[u32; 4]> {
+    let v: Vec<u32> = meta_value(meta, CAM_KEY)?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    (v.len() == 4 && v[2] > 0 && v[3] > 0).then(|| [v[0], v[1], v[2], v[3]])
+}
+
+fn markers_from(meta: &[u8]) -> Vec<f64> {
+    meta_value(meta, MARKERS_KEY)
+        .map(|s| s.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).filter(|x| x.is_finite() && *x >= 0.0).collect())
+        .unwrap_or_default()
+}
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +75,13 @@ pub struct ClipInfo {
     pub game: Option<String>,
     /// Starred in the library.
     pub favorite: bool,
+    /// How many moments were marked in it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub markers: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 pub struct Library {
@@ -214,6 +242,7 @@ impl Library {
             fps: mp4.fps,
             audio_tracks: mp4.audio_tracks,
             game: mp4.game,
+            markers: mp4.markers.len(),
             favorite: self.is_favorite(path),
             thumb: thumb.exists().then(|| thumb.to_string_lossy().to_string()),
         })
@@ -464,11 +493,21 @@ pub fn parse_mp4(path: &Path) -> Option<Mp4Info> {
                     tracks.push(t);
                 }
             }
-            b"meta" => info.game = info.game.or_else(|| meta_value(body, GAME_KEY)),
+            b"meta" => {
+                info.game = info.game.or_else(|| meta_value(body, GAME_KEY));
+                if info.markers.is_empty() {
+                    info.markers = markers_from(body);
+                }
+                info.camera = info.camera.or_else(|| cam_from(body));
+            }
             b"udta" => {
                 for (uty, ub) in boxes(body) {
                     if &uty == b"meta" {
                         info.game = info.game.or_else(|| meta_value(ub, GAME_KEY));
+                        if info.markers.is_empty() {
+                            info.markers = markers_from(ub);
+                        }
+                        info.camera = info.camera.or_else(|| cam_from(ub));
                     }
                 }
             }

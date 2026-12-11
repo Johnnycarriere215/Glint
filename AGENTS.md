@@ -123,9 +123,36 @@ the other, and the Windows crates are target-specific in `Cargo.toml`.
   Steam app or fullscreen window from `hyprctl activewindow`), Settings level meters
   (`linux/meters.rs`, two `parec` captures while Settings is open), and the volume sliders
   (applied when a clip is saved: the audio is re-encoded and "Mixed" re-mixed, `clip.rs`).
-- **Not on Linux yet:** recordings, streaming, webcam overlay, layout editor, crosshair,
-  screenshots. The UI hides them on Linux (`app.platform`); their commands answer with an
-  error, and shortcuts using those actions show "not available on Linux yet".
+- **Webcam** (`linux/camera.rs`): gpu-screen-recorder composites the camera itself
+  (`-w "eDP-1|/dev/video2;x=..;y=..;width=22%;height=237;halign=start;valign=start"`).
+  Give the camera's width in **percent**: a camera size in pixels counts toward the video
+  size at the camera's full capture size, so a camera near an edge made 1920×1080 clips
+  2112×1176. x/y/height stay pixels. A V4L2 camera opens in one process only: the stream
+  holds it while live, then the layout editor's preview, then the replay buffer
+  (`Camera::for_replay`); a busy/missing camera restarts the replay without it. Clips store
+  the camera's box (`glint_cam` metadata) for the vertical export's facecam layout.
+- **Layout editor** (`linux/layout.rs`, `src/layout/`): a screen snapshot (grim) plus a live
+  camera preview (ffmpeg → RGBA frames); the replay releases the camera while it's open.
+- **Streaming** (`linux/stream.rs`): its own gpu-screen-recorder (`-c flv`, CBR, `-s WxH`
+  with the camera placed in those pixels). Live = bytes acked on its socket (`ss -tinpH`).
+  The key is in `stream-key` (0600). Retries 5 times, then gives up with a reason.
+- **Recordings** (`linux/longrec.rs`): `start-replay-recording` / `stop-replay-recording`
+  on the replay's own socket (`-ro` folder), so clips keep working and there's no second
+  capture. Settings changes that would restart the recorder wait until it ends; pause and
+  quit save it first. "Record whole game sessions" (`playtime.rs`) starts one when a game
+  is in front and saves it a minute after, without the idle tail.
+- **More on Linux only:** screenshots (grim → `<clips>/Screenshots`), moment markers
+  (`linux/markers.rs`, `glint_markers` metadata; the Player shows them and jumps with `,`
+  `.`), "save the last N seconds" (Home menu, tray, keybinds), vertical/square export with
+  facecam (`linux/social.rs`), storage limits (`linux/cleanup.rs`, to the Trash, starred
+  kept), and a CPU/memory readout (`linux/load.rs`).
+- **Light in the background:** the hidden window's WebView is destroyed after 2 minutes in
+  the tray (10 s after an autostart) and rebuilt on show (`window.rs`; a page to open is
+  handed over through `bootstrap.route`). Glint's FFmpeg jobs run at nice 10 / idle I/O.
+  Measured replay cost at 1080p60: ~11% of one core and ~400 MB for gpu-screen-recorder.
+- **Not on Linux yet:** the crosshair overlay.
+- **Testing without a game:** debug builds read "the game in front" from the file named by
+  `GLINT_FAKE_GAME_FILE` (an empty file means none).
 - **Rendering:** don't set `WEBKIT_DISABLE_DMABUF_RENDERER`. It forces CPU copies of every
   frame: the Player dropped to ~4 fps (60 fps clip, one core busy) until it was removed.
 - **Window manager:** no minimize button on Hyprland (`canMinimize`); "Open" is hidden when

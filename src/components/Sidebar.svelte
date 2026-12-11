@@ -8,6 +8,7 @@
   import Gamepad2 from "@lucide/svelte/icons/gamepad-2";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
+  import Radio from "@lucide/svelte/icons/radio";
 
   const items: { id: Route; label: string; icon: typeof House }[] = [
     { id: "home", label: "Home", icon: House },
@@ -31,6 +32,36 @@
             ? "Finding encoder…"
             : "Starting…",
   );
+  // While streaming: a live pill above the recorder status, from any page.
+  const live = $derived(app.stream);
+  const rec = $derived(app.recording);
+  // The pills tick between backend updates.
+  let now = $state(Date.now());
+  let recAt = $state(Date.now());
+  let liveAt = $state(Date.now());
+  $effect(() => {
+    void rec.elapsed;
+    recAt = Date.now();
+  });
+  $effect(() => {
+    void live.elapsed;
+    liveAt = Date.now();
+  });
+  $effect(() => {
+    if (!app.visible || !(rec.active || live.state === "live")) return;
+    const t = setInterval(() => (now = Date.now()), 500);
+    return () => clearInterval(t);
+  });
+  const recSecs = $derived(rec.active ? rec.elapsed + Math.max(0, now - recAt) / 1000 : 0);
+  const liveSecs = $derived(live.state === "live" ? live.elapsed + Math.max(0, now - liveAt) / 1000 : 0);
+  const onAir = $derived(live.state === "live" || live.state === "connecting" || live.state === "reconnecting");
+  const clock = (secs: number) => {
+    const t = Math.floor(secs);
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const ss = String(t % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  };
 </script>
 
 <nav class="sidebar" aria-label="Main">
@@ -54,6 +85,28 @@
   </div>
 
   <div class="foot">
+    {#if rec.active || rec.finishing}
+      <button class="live rec-pill" title="Recording. Open Home to stop." onclick={() => app.go("home")}>
+        <span class="dot" aria-hidden="true"></span>
+        {#if rec.finishing}<span>Saving recording…</span>
+        {:else}<span class="tag">Rec</span><span class="num">{clock(recSecs)}</span>{/if}
+      </button>
+    {/if}
+    {#if onAir}
+      <button
+        class="live"
+        class:waiting={live.state !== "live"}
+        title="Streaming to {live.service}. Open Home to end the stream."
+        onclick={() => app.go("home")}
+      >
+        <Radio size={14} />
+        {#if live.state === "live"}
+          <span class="tag">Live</span><span class="num">{clock(liveSecs)}</span>
+        {:else}
+          <span>{live.state === "connecting" ? "Connecting…" : "Reconnecting…"}</span>
+        {/if}
+      </button>
+    {/if}
     <button
       class="rec"
       title={st === "paused" ? "Resume recording" : "Pause recording"}
@@ -84,6 +137,59 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+
+  .foot {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .live {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 12px;
+  }
+
+  .live :global(svg) {
+    color: var(--danger);
+  }
+
+  .live.waiting {
+    background: var(--surface);
+    color: var(--text-2);
+  }
+
+  .rec-pill .dot {
+    width: 8px;
+    height: 8px;
+    margin: 0 3px;
+    border-radius: 50%;
+    background: var(--danger);
+    animation: rec-blink 1.6s ease-in-out infinite;
+  }
+
+  @keyframes rec-blink {
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  .live .tag {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
   }
 
   .indicator {

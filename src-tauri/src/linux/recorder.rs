@@ -20,6 +20,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::{Quality, Settings, SettingsStore};
+use crate::camera::{self, Camera};
+use crate::longrec::{self, LongRecording};
 use crate::util;
 
 pub const GSR: &str = "gpu-screen-recorder";
@@ -233,6 +235,10 @@ struct RunConfig {
     kind: encoder::EncoderKind,
     /// Audio track names in file order.
     tracks: Vec<String>,
+    /// The camera drawn into the video, if any.
+    camera: Option<camera::CameraInfo>,
+    /// Where it's drawn: [x, y, w, h] pixels (saved with clips for the vertical export).
+    cam_rect: Option<[u32; 4]>,
 }
 
 struct Ctl {
@@ -341,7 +347,15 @@ impl Recorder {
                 _ => 0.0,
             },
             clip_length: run.map(|r| r.clip_length).unwrap_or(s.clip_length),
-            camera: CamStatus::default(),
+            camera: {
+                let cam = self.app.state::<Camera>();
+                CamStatus {
+                    enabled: s.webcam,
+                    live: cam.live(),
+                    name: run.and_then(|r| r.camera.as_ref().map(|c| c.name.clone())),
+                    error: if s.webcam { cam.error() } else { None },
+                }
+            },
         }
     }
 
@@ -352,6 +366,16 @@ impl Recorder {
     /// The audio tracks a save will contain, in order.
     pub fn tracks(&self) -> Vec<String> {
         self.ctl.lock().run.as_ref().map(|r| r.tracks.clone()).unwrap_or_default()
+    }
+
+    /// The recorder's process id while it runs.
+    pub fn pid(&self) -> Option<u32> {
+        self.ctl.lock().pid
+    }
+
+    /// Where the camera is in what's being recorded now, if it's in it.
+    pub fn cam_rect(&self) -> Option<[u32; 4]> {
+        self.ctl.lock().run.as_ref().and_then(|r| r.cam_rect)
     }
 
     pub fn current_encoder(&self) -> Option<encoder::EncoderKind> {
@@ -379,14 +403,30 @@ impl Recorder {
     }
 
     fn ipc_save(&self, secs: Option<u32>) -> Result<PathBuf, String> {
-        let mut sock = UnixStream::connect(util::gsr_socket()).map_err(|e| format!("The recorder isn't answering ({e})"))?;
-        sock.set_read_timeout(Some(Duration::from_secs(30))).ok();
-        let id = self.req_id.fetch_add(1, Ordering::Relaxed);
         let data = match secs {
             Some(s) if s > 0 => serde_json::json!({ "seconds": s }),
             _ => serde_json::Value::Null,
         };
-        let req = serde_json::json!({ "id": id, "name": "save-replay", "data": data });
+        match self.ipc("save-replay", data) {
+            Ok(Some(p)) if !p.is_empty() => Ok(PathBuf::from(p)),
+            Ok(_) => Err("The recorder couldn't save the replay".into()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// True while the replay buffer is up (a request over its socket can work).
+    pub fn is_running(&self) -> bool {
+        let c = self.ctl.lock();
+        c.state == RecState::Recording && !c.paused
+    }
+
+    /// One request over gpu-screen-recorder's control socket; the reply's `data`
+    /// (a saved file's path, for the requests that save one).
+    pub fn ipc(&self, name: &str, data: serde_json::Value) -> Result<Option<String>, String> {
+        let mut sock = UnixStream::connect(util::gsr_socket()).map_err(|e| format!("The recorder isn't answering ({e})"))?;
+        sock.set_read_timeout(Some(Duration::from_secs(60))).ok();
+        let id = self.req_id.fetch_add(1, Ordering::Relaxed);
+        let req = serde_json::json!({ "id": id, "name": name, "data": data });
         writeln!(sock, "{req}").map_err(|e| format!("The recorder isn't answering ({e})"))?;
         let mut reader = BufReader::new(sock);
         loop {
@@ -399,9 +439,9 @@ impl Recorder {
                 continue;
             }
             return match (v["result"].as_str(), v["data"].as_str()) {
-                (Some("ok"), Some(p)) if !p.is_empty() => Ok(PathBuf::from(p)),
-                (_, Some(e)) => Err(format!("The recorder couldn't save: {e}")),
-                _ => Err("The recorder couldn't save the replay".into()),
+                (Some("ok"), d) => Ok(d.map(str::to_string)),
+                (_, Some(e)) => Err(format!("The recorder couldn't do that: {e}")),
+                _ => Err("The recorder refused the request".into()),
             };
         }
     }
@@ -427,16 +467,22 @@ impl Recorder {
             };
             self.emit();
 
-            let s = self.app.state::<SettingsStore>().get();
-            let cfg = run_config(&s);
+            let cfg = self.config();
             let started_at = Instant::now();
             match self.run_once(&cfg, gen) {
                 Exit::Restart => {
                     backoff = Duration::from_secs(1);
                 }
                 Exit::Shutdown => return,
+                // The camera is busy or gone: carry on without it and say so.
+                Exit::Died(err) if cfg.camera.is_some() && camera::is_camera_error(&err) => {
+                    longrec::lost(&self.app, &err);
+                    self.app.state::<Camera>().fail(&err);
+                    self.emit();
+                }
                 Exit::Died(err) => {
                     log::warn!("gpu-screen-recorder exited: {err}");
+                    longrec::lost(&self.app, &err);
                     {
                         let mut c = self.ctl.lock();
                         c.state = RecState::Error;
@@ -457,7 +503,14 @@ impl Recorder {
         }
     }
 
-    fn run_once(&self, cfg: &RunConfig, gen: u64) -> Exit {
+    /// The command line the current settings (and camera holder) ask for.
+    fn config(&self) -> RunConfig {
+        let s = self.app.state::<SettingsStore>().get();
+        let cam = if s.webcam { self.app.state::<Camera>().for_replay(&s, &camera::list()) } else { None };
+        run_config(&s, cam.as_ref())
+    }
+
+    fn run_once(&self, cfg: &RunConfig, mut gen: u64) -> Exit {
         let sock = util::gsr_socket();
         let _ = std::fs::remove_file(&sock);
         log::info!("starting {GSR} {}", cfg.args.join(" "));
@@ -506,11 +559,31 @@ impl Recorder {
             }
             {
                 let mut c = self.ctl.lock();
+                let recording = || self.app.state::<LongRecording>().active();
                 if c.shutdown {
                     break Exit::Shutdown;
                 }
-                if c.gen != gen || c.paused {
+                if c.paused {
+                    drop(c);
+                    // A recording in this process would be lost: save it first.
+                    if recording() {
+                        longrec::stop(&self.app, true);
+                    }
                     break Exit::Restart;
+                }
+                if c.gen != gen {
+                    // Only restart (and lose the buffer) if the command line changed.
+                    let now = c.gen;
+                    drop(c);
+                    if self.config() != *cfg {
+                        if !recording() {
+                            break Exit::Restart;
+                        }
+                        // Not in the middle of a recording: it applies when it ends.
+                        log::info!("settings change waits for the recording to end");
+                    }
+                    gen = now;
+                    continue;
                 }
                 if c.state == RecState::Starting && sock.exists() {
                     c.state = RecState::Recording;
@@ -576,7 +649,7 @@ fn mic_source(s: &Settings) -> String {
     }
 }
 
-fn run_config(s: &Settings) -> RunConfig {
+fn run_config(s: &Settings, camera: Option<&camera::CameraInfo>) -> RunConfig {
     let (_, mons) = monitors::enumerate();
     let mon = monitors::resolve(&mons, &s.monitor).cloned();
     let (monitor, width, height) = match &mon {
@@ -588,9 +661,13 @@ fn run_config(s: &Settings) -> RunConfig {
         _ => encoder::gpu_kind(),
     };
     let fps = s.fps;
+    let source = match camera {
+        Some(cam) => format!("{monitor}|{}", camera::source(s, &cam.id, width, height)),
+        None => monitor.clone(),
+    };
     let mut args: Vec<String> = vec![
         "-w".into(),
-        monitor.clone(),
+        source,
         "-c".into(),
         "mp4".into(),
         "-k".into(),
@@ -615,6 +692,9 @@ fn run_config(s: &Settings) -> RunConfig {
         util::gsr_socket().to_string_lossy().into_owned(),
         "-o".into(),
         util::buffer_dir().to_string_lossy().into_owned(),
+        // Long recordings (see longrec.rs) are written here, then finished into the clips folder.
+        "-ro".into(),
+        crate::longrec::work_dir().to_string_lossy().into_owned(),
     ];
     if kind == encoder::EncoderKind::X264 {
         args.extend(["-encoder".into(), "cpu".into()]);
@@ -640,7 +720,8 @@ fn run_config(s: &Settings) -> RunConfig {
         }
         (false, false) => {}
     }
-    RunConfig { args, monitor, width, height, fps, clip_length: s.clip_length, kind, tracks }
+    let cam_rect = camera.map(|_| camera::rect(s, width, height));
+    RunConfig { args, monitor, width, height, fps, clip_length: s.clip_length, kind, tracks, camera: camera.cloned(), cam_rect }
 }
 
 /// Input devices for the microphone picker (`--list-audio-devices`).
@@ -679,9 +760,20 @@ mod tests {
     #[test]
     fn both_audio_sources_make_three_tracks() {
         let s = Settings { desktop_audio: true, mic_audio: true, ..Settings::default() };
-        let c = run_config(&s);
+        let c = run_config(&s, None);
         assert_eq!(c.tracks, ["Mixed", "Desktop", "Microphone"]);
         assert!(c.args.windows(2).any(|w| w[0] == "-a" && w[1] == "default_output|default_input"));
         assert!(c.args.windows(2).any(|w| w[0] == "-r" && w[1] == s.clip_length.to_string()));
+    }
+
+    #[test]
+    fn camera_joins_the_display_source() {
+        let s = Settings { webcam: true, ..Settings::default() };
+        let cam = camera::CameraInfo { id: "/dev/video2".into(), name: "Webcam".into() };
+        let c = run_config(&s, Some(&cam));
+        let w = &c.args[c.args.iter().position(|a| a == "-w").unwrap() + 1];
+        assert!(w.contains("|/dev/video2;x="), "{w}");
+        assert_eq!(c.camera, Some(cam));
+        assert!(!run_config(&s, None).args.iter().any(|a| a.contains("/dev/video")));
     }
 }

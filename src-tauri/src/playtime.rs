@@ -70,6 +70,10 @@ pub struct PlayTime {
     status: Mutex<PlayingStatus>,
     /// The buffer is paused by this loop (not by the user).
     auto_paused: AtomicBool,
+    /// Linux: the running recording was started by "Record whole game sessions".
+    auto_recording: AtomicBool,
+    /// Linux: the user stopped an automatic recording; wait for the next game.
+    auto_record_hold: AtomicBool,
 }
 
 impl PlayTime {
@@ -85,6 +89,8 @@ impl PlayTime {
             dirty: AtomicBool::new(false),
             status: Mutex::new(PlayingStatus::default()),
             auto_paused: AtomicBool::new(false),
+            auto_recording: AtomicBool::new(false),
+            auto_record_hold: AtomicBool::new(false),
         }
     }
 
@@ -168,6 +174,8 @@ pub fn start(app: AppHandle) {
                 idle += TICK;
             }
             game_mode(&app, &pt, game.is_some(), idle);
+            #[cfg(not(windows))]
+            auto_record(&app, &pt, game.is_some(), idle);
 
             let next = PlayingStatus { game, waiting: pt.auto_paused.load(Ordering::Relaxed) };
             let changed = {
@@ -210,9 +218,48 @@ fn game_mode(app: &AppHandle, pt: &PlayTime, playing: bool, idle: u64) {
 
 /// A recording or a stream needs the capture running.
 #[cfg(not(windows))]
-fn busy(_app: &AppHandle) -> bool {
-    false // Linux has no recordings or streams yet.
+fn busy(app: &AppHandle) -> bool {
+    app.try_state::<crate::longrec::LongRecording>().map(|r| r.active()).unwrap_or(false)
+        || app.try_state::<crate::stream::Streaming>().map(|s| s.is_on()).unwrap_or(false)
 }
+
+/// Linux, "Record whole game sessions": a recording starts when a game comes to
+/// the front and ends once none has been for [`AUTO_RECORD_GRACE`] seconds.
+/// A recording the user started (or stopped) by hand is left alone.
+#[cfg(not(windows))]
+fn auto_record(app: &AppHandle, pt: &PlayTime, playing: bool, idle: u64) {
+    let lr = app.state::<crate::longrec::LongRecording>();
+    let ours = pt.auto_recording.load(Ordering::Relaxed);
+    if ours && !lr.active() {
+        // Stopped by hand (or the recorder stopped): don't start again until the next game.
+        pt.auto_recording.store(false, Ordering::Relaxed);
+        pt.auto_record_hold.store(playing, Ordering::Relaxed);
+        return;
+    }
+    if !playing && idle >= AUTO_RECORD_GRACE {
+        pt.auto_record_hold.store(false, Ordering::Relaxed);
+    }
+    let on = app.state::<SettingsStore>().get().auto_record_games;
+    if ours && (!on || (!playing && idle >= AUTO_RECORD_GRACE)) {
+        log::info!("auto-record: game session over, saving the recording");
+        pt.auto_recording.store(false, Ordering::Relaxed);
+        // Leave out the wait after the game closed.
+        crate::longrec::stop_trimmed(app, false, if on { idle.saturating_sub(TICK) } else { 0 });
+        return;
+    }
+    if on && playing && !ours && !lr.active() && !pt.auto_record_hold.load(Ordering::Relaxed) {
+        match crate::longrec::start(app) {
+            Ok(()) => {
+                log::info!("auto-record: game in front, recording the session");
+                pt.auto_recording.store(true, Ordering::Relaxed);
+            }
+            Err(e) => log::debug!("auto-record: not yet ({e})"),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+const AUTO_RECORD_GRACE: u64 = 60;
 
 /// A recording or a stream needs the capture running.
 #[cfg(windows)]

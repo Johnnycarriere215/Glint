@@ -143,7 +143,10 @@
       ></div>
       <div class="scrubbar"><span style:width="{progress * 100}%"></span></div>
     {/if}
-    <span class="badge num">{duration(clip.duration)}</span>
+    <span class="badge num">
+      {#if clip.markers}<span class="marks" title="{clip.markers} marked moment{clip.markers === 1 ? '' : 's'}"><i></i>{clip.markers}</span>{/if}
+      {duration(clip.duration)}
+    </span>
     {#if clip.favorite}
       <span class="fav" title="Favourite"><Star size={12} fill="currentColor" /></span>
     {/if}
@@ -307,6 +310,21 @@
     box-shadow:
       0 0 0 2px var(--accent),
       var(--shadow-sm);
+  }
+
+  .marks {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 6px;
+    color: #ffc53d;
+  }
+
+  .marks i {
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    transform: rotate(45deg);
   }
 
   .fav {

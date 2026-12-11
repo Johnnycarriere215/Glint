@@ -7,7 +7,7 @@
   import { slide } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { ms } from "../lib/motion";
-  import { resLabel } from "../lib/format";
+  import { resLabel, size } from "../lib/format";
   import Section from "../components/ui/Section.svelte";
   import Row from "../components/ui/Row.svelte";
   import Toggle from "../components/ui/Toggle.svelte";
@@ -47,7 +47,7 @@
   const NAV = [
     { id: "sources", label: "Sources" },
     { id: "recording", label: "Recording" },
-    ...(linux ? [] : [{ id: "streaming", label: "Streaming" }]),
+    { id: "streaming", label: "Streaming" },
     { id: "hotkeys", label: "Hotkeys" },
     ...(linux ? [] : [{ id: "crosshair", label: "Crosshair" }]),
     { id: "output", label: "Output" },
@@ -201,7 +201,9 @@
     if (!s.webcam) return "Adds your camera to a corner of every clip.";
     if (app.status?.state === "paused") return "The camera is off while recording is paused.";
     if (cam?.error) return cam.error;
-    if (cam?.live) return `Recording ${cam.name ?? "your camera"} · the camera stays on while Glint records`;
+    if (linux && app.stream.state !== "off" && app.stream.state !== "error")
+      return "Your camera is in the stream. Clips get it back when you end the stream.";
+    if (cam?.live || (linux && cam?.name)) return `Recording ${cam.name ?? "your camera"} · the camera stays on while Glint records`;
     return app.camerasLoaded && !app.cameras.length ? "No camera found. Plug one in and it's picked up automatically." : "Starting the camera…";
   });
   const SHAPES = [
@@ -239,6 +241,7 @@
   // ------------------------------------------------------------ hotkeys
   const ALL_ACTIONS: { value: BindAction; label: string; detail: string }[] = [
     { value: "save", label: "Save a clip", detail: "Any length up to your clip length" },
+    { value: "marker", label: "Mark a moment", detail: "Flags it on the timeline of clips that include it" },
     { value: "record", label: "Start / stop recording", detail: "Records until you press it again" },
     { value: "stream", label: "Go live / end stream", detail: "Uses your Streaming settings" },
     { value: "screenshot", label: "Take a screenshot", detail: "A PNG of your display, next to your clips" },
@@ -251,7 +254,11 @@
   ];
   // Actions this platform can't run stay listed (an old shortcut may use one) but can't be picked.
   const ACTIONS: { value: BindAction; label: string; detail: string; disabled?: boolean }[] = ALL_ACTIONS.map((a) =>
-    !app.bindActions || app.bindActions.includes(a.value) ? a : { ...a, detail: "Not available on Linux yet", disabled: true },
+    a.value === "marker" && !linux
+      ? { ...a, detail: "Not available on Windows yet", disabled: true }
+      : !app.bindActions || app.bindActions.includes(a.value)
+        ? a
+        : { ...a, detail: "Not available on Linux yet", disabled: true },
   );
   const binds = $derived(s.keybinds ?? []);
   let draft = $state<{ action: BindAction; seconds: number } | null>(null);
@@ -293,6 +300,64 @@
 
   // ------------------------------------------------------------ output
   const usingDownloads = $derived(!s.outputDir.trim());
+
+  // Live cost of recording (Linux).
+  let load = $state<{ recorderCpu: number; recorderMb: number; glintCpu: number; glintMb: number; cores: number } | null>(null);
+  $effect(() => {
+    if (!linux || !app.visible) return;
+    const tick = () => api.recorderLoad().then((l) => (load = l)).catch(() => {});
+    tick();
+    const t = setInterval(tick, 2000);
+    return () => clearInterval(t);
+  });
+  const loadNote = $derived(
+    !load
+      ? ""
+      : load.recorderCpu > 40
+        ? "The recorder is working hard. A lower frame rate or quality above makes it lighter."
+        : "The replay buffer runs on your GPU's video encoder, so games keep their frame rate. Glint frees its window's memory when it sits in the tray.",
+  );
+
+  // Storage limits (Linux).
+  const GB_OPTIONS = [
+    { value: "0", label: "No limit" },
+    ...[10, 25, 50, 100, 250, 500].map((n) => ({ value: String(n), label: `${n} GB` })),
+  ];
+  const DAY_OPTIONS = [
+    { value: "0", label: "Never" },
+    { value: "7", label: "1 week" },
+    { value: "14", label: "2 weeks" },
+    { value: "30", label: "1 month" },
+    { value: "90", label: "3 months" },
+    { value: "365", label: "1 year" },
+  ];
+  let cleanup = $state<{ paths: string[]; bytes: number } | null>(null);
+  $effect(() => {
+    if (!linux) return;
+    void s.cleanupGb;
+    void s.cleanupDays;
+    void app.clips.length;
+    api
+      .cleanupPreview()
+      .then((p) => (cleanup = p))
+      .catch(() => {});
+  });
+  const cleanupNote = $derived(
+    !s.cleanupGb && !s.cleanupDays
+      ? "Glint never deletes clips on its own unless you set a limit."
+      : cleanup && cleanup.paths.length
+        ? `Right now that moves ${cleanup.paths.length} clip${cleanup.paths.length === 1 ? "" : "s"} (${size(cleanup.bytes)}) to the Trash. Starred clips always stay.`
+        : "Nothing to clean up right now. Starred clips always stay.",
+  );
+  async function cleanNow() {
+    try {
+      const done = await api.cleanupNow();
+      cleanup = { paths: [], bytes: 0 };
+      app.flash(`Moved ${done.paths.length} clips (${size(done.bytes)}) to the Trash`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    }
+  }
   async function chooseFolder() {
     const dir = await openDialog({ directory: true, defaultPath: app.outputDir, title: "Choose where clips are saved" }).catch(() => null);
     if (typeof dir === "string" && dir) set({ outputDir: dir });
@@ -363,7 +428,6 @@
       {/if}
     </Row>
 
-  {#if !linux}
     <Row label="Webcam" description={camDescription}>
       <Toggle label="Record webcam" checked={s.webcam} onchange={(v) => set({ webcam: v })} />
       {#snippet below()}
@@ -382,7 +446,9 @@
             <div class="webcam-controls">
               <Select label="Camera" options={cameraOptions} value={s.webcamDevice} onchange={(v) => set({ webcamDevice: v })} width={260} />
               <div class="cam-row">
-                <Segmented label="Camera shape" options={SHAPES} value={s.webcamShape} onchange={(v) => set({ webcamShape: v })} />
+                {#if !linux}
+                  <Segmented label="Camera shape" options={SHAPES} value={s.webcamShape} onchange={(v) => set({ webcamShape: v })} />
+                {/if}
                 <label class="mirror">
                   <Toggle label="Mirror camera" checked={s.webcamMirror} onchange={(v) => set({ webcamMirror: v })} />
                   <span class="caption">Mirror</span>
@@ -390,15 +456,19 @@
               </div>
               <button class="btn sm" onclick={arrange}>Arrange on screen</button>
               <p class="caption faint">
-                Opens a live preview of your display to drag and size the camera where it'll be recorded. Moving or resizing
-                restarts the buffer. The camera adds about 2–3% CPU.
+                {#if linux}
+                  Opens a preview of your display to drag and size the camera where it'll be recorded. Opening it or
+                  moving the camera restarts the buffer.
+                {:else}
+                  Opens a live preview of your display to drag and size the camera where it'll be recorded. Moving or
+                  resizing restarts the buffer. The camera adds about 2–3% CPU.
+                {/if}
               </p>
             </div>
           </div>
         {/if}
       {/snippet}
     </Row>
-  {/if}
 
     <Row
       label="Desktop audio"
@@ -528,11 +598,20 @@
     <Row
       label="Clip only while playing"
       description={linux
-        ? "Clipping pauses after 30 seconds with no game in front (a Steam game, or any fullscreen app) and picks up again when one is."
+        ? "Clipping pauses after 30 seconds with no game in front (a Steam game, or any fullscreen app) and picks up again when one is. Recordings and streams are never paused."
         : "Clipping pauses after 30 seconds with no game in front and picks up again when one is. Recordings and streams are never paused."}
     >
       <Toggle label="Clip only while playing" checked={s.onlyInGames} onchange={(v) => set({ onlyInGames: v })} />
     </Row>
+
+    {#if linux}
+      <Row
+        label="Record whole game sessions"
+        description="A recording starts when a game comes to the front and is saved a minute after you stop playing, named after the game. Clips keep working the whole time."
+      >
+        <Toggle label="Record whole game sessions" checked={s.autoRecordGames} onchange={(v) => set({ autoRecordGames: v })} />
+      </Row>
+    {/if}
 
     <Row
       label="Keep going after the key"
@@ -545,10 +624,17 @@
         onchange={(v) => set({ clipAfter: v })}
       />
     </Row>
+  {#if linux && load}
+      <Row label="What recording costs" description={loadNote}>
+        <div class="load num" aria-live="off">
+          <span class="chip" title="gpu-screen-recorder: CPU (of one core) and memory">Recorder {load.recorderCpu.toFixed(0)}% · {load.recorderMb} MB</span>
+          <span class="chip" title="Glint's app and window: CPU and memory">Glint {load.glintCpu.toFixed(0)}% · {load.glintMb} MB</span>
+        </div>
+      </Row>
+    {/if}
   </Section>
 
   <!-- ====================================================== Streaming -->
-  {#if !linux}
   <Section id="streaming" title="Streaming" icon={Radio}>
     <Row label="Service">
       <Segmented label="Service" options={SERVICES} value={s.streamService} onchange={(v) => set({ streamService: v })} />
@@ -568,7 +654,7 @@
     {/if}
     <Row label="Stream key" description={KEY_HELP[s.streamService]}>
       {#if live.keySet && !replacingKey}
-        <span class="key-saved"><Lock size={13} />Saved, encrypted on this PC</span>
+        <span class="key-saved"><Lock size={13} />{linux ? "Saved, readable only by you" : "Saved, encrypted on this PC"}</span>
         <button class="btn ghost sm" onclick={() => saveKey("")} disabled={keyBusy}>Remove</button>
         <button class="btn sm" onclick={() => (replacingKey = true)}>Replace</button>
       {:else}
@@ -621,7 +707,9 @@
     </Row>
     <Row
       label={live.state === "live" ? `Live on ${live.service}` : "Go live"}
-      description="Glint connects to the internet only while you're live, to send your stream to the service you chose. It never collects or sends anything else. Clips and recordings keep working while you stream."
+      description={linux
+        ? "Glint connects to the internet only while you're live, to send your stream to the service you chose. It never collects or sends anything else. Clips keep working while you stream; your camera moves to the stream until you end it."
+        : "Glint connects to the internet only while you're live, to send your stream to the service you chose. It never collects or sends anything else. Clips and recordings keep working while you stream."}
     >
       <button
         class="btn sm"
@@ -634,7 +722,6 @@
       </button>
     </Row>
   </Section>
-  {/if}
 
   <!-- ====================================================== Hotkeys -->
   <Section id="hotkeys" title="Hotkeys" icon={Keyboard}>
@@ -765,6 +852,29 @@
         </p>
       {/snippet}
     </Row>
+    {#if linux}
+      <Row label="Keep clips under" description="The oldest clips go to the Trash when the folder grows past this. Starred clips always stay.">
+        <Select
+          label="Storage limit"
+          options={GB_OPTIONS}
+          value={String(s.cleanupGb)}
+          onchange={(v) => set({ cleanupGb: Number(v) })}
+          width={160}
+        />
+      </Row>
+      <Row label="Remove clips older than" description={cleanupNote}>
+        <Select
+          label="Age limit"
+          options={DAY_OPTIONS}
+          value={String(s.cleanupDays)}
+          onchange={(v) => set({ cleanupDays: Number(v) })}
+          width={160}
+        />
+        {#if cleanup && cleanup.paths.length}
+          <button class="btn sm" onclick={cleanNow}>Clean up now</button>
+        {/if}
+      </Row>
+    {/if}
   </Section>
 
   <!-- ====================================================== Crosshair -->
@@ -1097,6 +1207,12 @@
     width: 100%;
     font-family: var(--mono);
     font-size: 12px;
+  }
+
+  .load {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .tokens {

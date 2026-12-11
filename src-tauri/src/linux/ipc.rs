@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use crate::util;
 
@@ -29,6 +29,11 @@ pub fn command_from_args(args: &[String]) -> Option<String> {
             "--library" => return Some("library".into()),
             "--toggle-pause" => return Some("pause".into()),
             "--toggle-mic" => return Some("mic".into()),
+            "--toggle-stream" => return Some("stream".into()),
+            "--toggle-webcam" => return Some("webcam".into()),
+            "--toggle-record" => return Some("record".into()),
+            "--screenshot" => return Some("screenshot".into()),
+            "--marker" => return Some("marker".into()),
             "--quit" => return Some("quit".into()),
             _ => {}
         }
@@ -93,8 +98,7 @@ fn handle(app: &AppHandle, cmd: &str) -> String {
         "library" => {
             let a = app.clone();
             let _ = app.run_on_main_thread(move || {
-                crate::window::show_main(&a);
-                let _ = a.emit("navigate", "library");
+                crate::window::show_main_at(&a, Some("library".into()));
             });
             "ok".into()
         }
@@ -106,6 +110,33 @@ fn handle(app: &AppHandle, cmd: &str) -> String {
         "mic" => {
             let a = app.clone();
             std::thread::spawn(move || crate::toggle_mic(&a));
+            "ok".into()
+        }
+        "stream" => {
+            let a = app.clone();
+            std::thread::spawn(move || crate::stream::toggle(&a));
+            "ok".into()
+        }
+        "webcam" => {
+            let a = app.clone();
+            std::thread::spawn(move || crate::toggle_webcam(&a));
+            "ok".into()
+        }
+        "record" => {
+            let a = app.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::longrec::toggle(&a) {
+                    crate::toast::show_message(&a, "Couldn't start recording", &e);
+                }
+            });
+            "ok".into()
+        }
+        "marker" => {
+            crate::markers::mark(app);
+            "ok".into()
+        }
+        "screenshot" => {
+            crate::screenshot::request(app);
             "ok".into()
         }
         "quit" => {

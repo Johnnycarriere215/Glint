@@ -11,6 +11,8 @@
   import { pollCamera } from "../lib/camfeed";
   import Segmented from "../components/ui/Segmented.svelte";
   import Toggle from "../components/ui/Toggle.svelte";
+  import Select from "../components/ui/Select.svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import logo from "../assets/logo.svg";
   import Camera from "@lucide/svelte/icons/camera";
   import Monitor from "@lucide/svelte/icons/monitor";
@@ -28,6 +30,8 @@
   const SNAP = 8; // px in the preview
 
   const win = getCurrentWindow();
+  /** On Linux gpu-screen-recorder draws the camera: always a rectangle, in the camera's own shape. */
+  const linux = navigator.userAgent.includes("Linux");
 
   let saved = $state<Settings | null>(null);
   let info = $state<LayoutInfo | null>(null);
@@ -35,6 +39,14 @@
   let shape = $state<WebcamShape>("rounded");
   let mirror = $state(false);
   let camOn = $state(true);
+  // Linux: pick the camera right here; the preview follows the choice.
+  let device = $state("default");
+  let cameras = $state<{ value: string; label: string; detail?: string }[]>([]);
+  function pickCamera(v: string) {
+    device = v;
+    hasFrame = false;
+    invoke("layout_camera", { device: v }).catch(() => {});
+  }
   let selected = $state<Source | null>("webcam");
   let fullscreen = $state(false);
   let saving = $state(false);
@@ -80,8 +92,15 @@
   const ASPECTS = [
     { value: 16 / 9, label: "16:9" },
     { value: 4 / 3, label: "4:3" },
-    { value: 1, label: "1:1" },
+    ...(linux ? [] : [{ value: 1, label: "1:1" }]),
   ];
+  const SIZES = [
+    { value: 0.15, label: "Small" },
+    { value: 0.22, label: "Medium" },
+    { value: 0.3, label: "Large" },
+  ];
+  const sizeValue = $derived(SIZES.find((z) => Math.abs(z.value - box.w) < 0.004)?.value ?? null);
+  const drawnShape = $derived<WebcamShape>(linux ? "square" : shape);
   const aspectValue = $derived(ASPECTS.find((a) => Math.abs(a.value - box.aspect) < 0.01)?.value ?? null);
   const SHAPES: { value: WebcamShape; label: string }[] = [
     { value: "rounded", label: "Rounded" },
@@ -98,7 +117,18 @@
       shape = s.webcamShape;
       mirror = s.webcamMirror;
       camOn = s.webcam;
+      device = s.webcamDevice;
     });
+    if (linux)
+      api
+        .devices()
+        .then((d) => {
+          cameras = [
+            { value: "default", label: "First camera", detail: d.cameras[0]?.name },
+            ...d.cameras.map((c) => ({ value: c.id, label: c.name })),
+          ];
+        })
+        .catch(() => {});
     const loadInfo = () =>
       api.layoutInfo().then((i) => {
         if (i) info = i;
@@ -159,6 +189,8 @@
   // ------------------------------------------------------------ geometry
   function clampBox(b: Box): Box {
     let w = Math.min(Math.max(b.w, MIN_W), 1);
+    // Linux records the camera width in whole percent of the screen: show exactly that.
+    if (linux) w = Math.min(Math.max(Math.round(w * 100) / 100, MIN_W), 1);
     if ((w * SW) / b.aspect > SH) w = (SH * b.aspect) / SW;
     const h = (w * SW) / b.aspect / SH;
     return { x: Math.min(Math.max(b.x, 0), 1 - w), y: Math.min(Math.max(b.y, 0), 1 - h), w, aspect: b.aspect };
@@ -223,8 +255,9 @@
         const south = kind.includes("s");
         const horiz = west || east;
         const vert = north || south;
-        // Corners (and circles) keep the shape; edges change it.
-        const keep = (horiz && vert) || shape === "circle";
+        // Corners (and circles) keep the shape; edges change it (not on Linux,
+        // where the camera always keeps its own shape).
+        const keep = (horiz && vert) || shape === "circle" || linux;
         const r0 = start.l + start.w;
         const b0 = start.t + start.h;
         const snapX = (x: number) => {
@@ -297,6 +330,17 @@
     if (s === "circle" && Math.abs(box.aspect - 1) > 0.01) setAspect(1);
   }
 
+  /** A preset size, keeping the corner the camera is nearest to where it is. */
+  function setSize(w: number) {
+    const hFrac = (b: Box) => (b.w * SW) / b.aspect / SH;
+    const right = box.x + box.w / 2 > 0.5;
+    const bottom = box.y + hFrac(box) / 2 > 0.5;
+    const next = { ...box, w };
+    const x = right ? box.x + box.w - w : box.x;
+    const y = bottom ? box.y + hFrac(box) - hFrac(next) : box.y;
+    box = clampBox({ ...next, x, y });
+  }
+
   function corner(where: "tl" | "tr" | "bl" | "br") {
     const m = SH * 0.025;
     const l = where.endsWith("l") ? m : SW - m - real.w;
@@ -311,6 +355,7 @@
     else if (key === "y") box = clampBox({ ...box, y: value / SH });
     else if (key === "w") box = clampBox({ ...box, w: value / SW });
     else if (shape === "circle") box = clampBox({ ...box, w: value / SW, aspect: 1 });
+    else if (linux) box = clampBox({ ...box, w: (value * box.aspect) / SW });
     else box = clampBox({ ...box, aspect: Math.min(Math.max(real.w / Math.max(value, 1), 0.25), 4) });
   }
 
@@ -337,6 +382,7 @@
         webcamAspect: box.aspect,
         webcamShape: shape,
         webcamMirror: mirror,
+        ...(linux ? { webcamDevice: device } : {}),
       });
       await api.closeLayoutEditor();
     } catch (e) {
@@ -416,7 +462,7 @@
 
       {#if saved && camOn}
         <div
-          class="cam {shape}"
+          class="cam {drawnShape}"
           class:selected={selected === "webcam"}
           style:left="{px.l}px"
           style:top="{px.t}px"
@@ -428,7 +474,7 @@
           onpointerdown={(e) => startDrag(e, "move")}
         >
           <div class="clip">
-            <canvas bind:this={camCanvas} class:on={hasFrame} class:flip={mirror !== saved.webcamMirror}></canvas>
+            <canvas bind:this={camCanvas} class:on={hasFrame} class:flip={linux ? mirror : mirror !== saved.webcamMirror}></canvas>
             {#if !hasFrame}
               <div class="empty"><Camera size={Math.max(14, Math.min(28, px.h / 5))} strokeWidth={1.6} /></div>
             {/if}
@@ -473,6 +519,11 @@
             <span class="icon static" title="The display is always recorded, full size"><Lock size={13} /></span>
           </li>
         </ul>
+        {#if linux && cameras.length > 1}
+          <div class="cam-pick">
+            <Select label="Camera" options={cameras} value={device} onchange={pickCamera} width={196} />
+          </div>
+        {/if}
       </section>
 
       <section class="dock transform">
@@ -503,8 +554,12 @@
             </label>
           </div>
           <div class="row">
-            <span class="label">Shape</span>
-            <Segmented label="Shape" options={SHAPES} value={shape} onchange={setShape} />
+            <span class="label">Size</span>
+            <Segmented label="Size" options={SIZES} value={sizeValue} onchange={setSize} />
+            {#if !linux}
+              <span class="label gap">Shape</span>
+              <Segmented label="Shape" options={SHAPES} value={shape} onchange={setShape} />
+            {/if}
           </div>
           <div class="row">
             <span class="label">Aspect</span>
@@ -529,7 +584,8 @@
         <button class="btn" onclick={cancel}>Cancel</button>
         <button class="btn" onclick={reset} disabled={!camOn}>Reset camera</button>
         <p class="hint">
-          {#if error}{error}{:else}Drag to move, corners to resize, edges to reshape. Shift skips snapping. F11
+          {#if error}{error}{:else if linux}Drag to move, handles to resize. Shift skips snapping; arrows nudge. The screen
+            is a snapshot.{:else}Drag to move, corners to resize, edges to reshape. Shift skips snapping. F11
             fullscreen.{/if}
         </p>
       </section>
@@ -768,6 +824,10 @@
   }
 
   /* Docks */
+  .cam-pick {
+    margin-top: auto;
+  }
+
   .docks {
     flex: none;
     display: grid;

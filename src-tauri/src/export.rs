@@ -23,7 +23,7 @@ use crate::util;
 #[cfg(windows)]
 const HWACCEL: &str = "d3d11va";
 #[cfg(not(windows))]
-const HWACCEL: &str = "auto";
+pub(crate) const HWACCEL: &str = "auto";
 
 /// Puts a new file on the clipboard, ready to paste into a chat.
 fn copy_to_clipboard(app: &AppHandle, path: &Path) {
@@ -42,12 +42,12 @@ fn copy_to_clipboard(app: &AppHandle, path: &Path) {
 pub const DISCORD_BYTES: u64 = 10 * 1000 * 1000;
 const AUDIO_KBPS: u32 = 96;
 
-struct Plan {
-    video_kbps: u32,
+pub(crate) struct Plan {
+    pub(crate) video_kbps: u32,
     /// 0: keep the aspect ratio (scale by height only).
-    width: u32,
-    height: u32,
-    fps: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) fps: u32,
 }
 
 /// Bitrate, height and frame rate for `limit` bytes over `secs` seconds.
@@ -90,7 +90,7 @@ fn encode_args(src: &Path, out: &Path, kind: EncoderKind, hw: bool, p: &Plan, au
 }
 
 /// Video encoder arguments for a bitrate-targeted encode with `kind`.
-fn codec_args(kind: EncoderKind, p: &Plan) -> Vec<String> {
+pub(crate) fn codec_args(kind: EncoderKind, p: &Plan) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let b = format!("{}k", p.video_kbps);
     let max = format!("{}k", p.video_kbps * 3 / 2);

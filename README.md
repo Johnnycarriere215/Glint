@@ -154,6 +154,22 @@ scripts/install-linux.sh   # ~/.local/bin/glint + a .desktop entry
 On Hyprland, Glint adds its shortcuts itself while it runs (F8 saves by default; change it in
 Settings > Hotkeys). On other Wayland desktops, bind a key to `glint --save` in the desktop's settings.
 
+On Linux Glint also does:
+
+- **Webcam overlay** with an OBS-style editor (drag, snap, size presets, corner buttons, live preview).
+- **Streaming** to Twitch, YouTube or any RTMP server, with a live bitrate graph and health check.
+- **Recordings** of any length while clips keep working, and optional automatic recording of each
+  game session.
+- **Moment markers**: press a key while playing; the moment shows on the clip's timeline.
+- **Save the last 10 s to 5 min** on demand, screenshots, and **vertical / square exports** for Shorts,
+  TikTok and Reels (with your facecam on top, and slow motion).
+- **Storage limits** that move old clips to the Trash (starred clips stay), and a readout of what
+  recording costs.
+
+Each action can have its own shortcut: `glint --save [seconds]`, `--marker`, `--toggle-record`,
+`--toggle-stream`, `--screenshot`, `--toggle-webcam`, `--toggle-mic`, `--toggle-pause`, `--show`,
+`--library`. Screenshots need `grim`.
+
 ## License
 
 Glint is released under the [MIT license](LICENSE). It includes FFmpeg, which is licensed separately

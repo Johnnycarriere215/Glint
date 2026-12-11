@@ -89,6 +89,7 @@ pub fn request_save_len(app: &AppHandle, secs: Option<u32>) {
                 let _ = app.emit("clip-saved", &SavedClip { clip: clip.clone(), elapsed_ms: ms });
                 let _ = app.emit("clips-changed", ());
                 toast::show_saved(&app, &clip);
+                crate::cleanup::after_save(&app);
             }
             Err(e) => {
                 log::warn!("save failed: {e}");
@@ -105,12 +106,20 @@ fn save(app: &AppHandle, when: chrono::DateTime<chrono::Local>, secs: Option<u32
     let secs = secs.filter(|s| *s > 0 && *s < settings.clip_length);
     let tracks = rec.tracks();
     let replay = rec.save_replay(secs)?;
+    // The clip ends now; its marks are the ones in the last `duration` seconds.
+    let end = Instant::now();
+    let dur = library::parse_mp4(&replay).map(|i| i.duration).unwrap_or(0.0);
+    let marks = Duration::try_from_secs_f64(dur)
+        .ok()
+        .and_then(|d| end.checked_sub(d))
+        .map(|from| app.state::<crate::markers::Markers>().between(from, end))
+        .unwrap_or_default();
     let out_dir = settings.output_dir();
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("Couldn't create {}: {e}", out_dir.display()))?;
     let saver = app.state::<Saver>();
     let out = saver.reserve(&out_dir, &settings.clip_stem(when, game));
     let vol = Volumes { desktop: settings.desktop_volume, mic: settings.mic_volume };
-    let r = finalize(&replay, &out, &tracks, game, vol);
+    let r = finalize(&replay, &out, &tracks, game, vol, &marks, rec.cam_rect(), None);
     saver.release(&out);
     let _ = std::fs::remove_file(&replay);
     r?;
@@ -156,7 +165,16 @@ fn stream_args(tracks: &[String], vol: Volumes) -> Vec<String> {
     a
 }
 
-fn finalize(src: &Path, out: &Path, tracks: &[String], game: Option<&str>, vol: Volumes) -> Result<(), String> {
+pub(crate) fn finalize(
+    src: &Path,
+    out: &Path,
+    tracks: &[String],
+    game: Option<&str>,
+    vol: Volumes,
+    marks: &[f64],
+    cam: Option<[u32; 4]>,
+    max_len: Option<f64>,
+) -> Result<(), String> {
     let part = out.with_file_name(format!(".{}.part", out.file_name().unwrap_or_default().to_string_lossy()));
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].iter().map(|s| s.to_string()).collect();
     a.push(src.to_string_lossy().into_owned());
@@ -170,9 +188,19 @@ fn finalize(src: &Path, out: &Path, tracks: &[String], game: Option<&str>, vol: 
     if let Some(g) = game {
         a.extend(["-metadata".into(), format!("{}={g}", library::GAME_KEY)]);
     }
+    if let Some([x, y, w, h]) = cam {
+        a.extend(["-metadata".into(), format!("{}={x},{y},{w},{h}", library::CAM_KEY)]);
+    }
+    if let Some(m) = crate::markers::encode(marks) {
+        a.extend(["-metadata".into(), format!("{}={m}", library::MARKERS_KEY)]);
+    }
+    if let Some(t) = max_len.filter(|t| *t > 1.0) {
+        a.extend(["-t".into(), format!("{t:.3}")]);
+    }
     a.extend(["-movflags", "+faststart+use_metadata_tags", "-f", "mp4"].iter().map(|s| s.to_string()));
     a.push(part.to_string_lossy().into_owned());
-    let o = util::run_ffmpeg(&a, Duration::from_secs(120)).map_err(|e| format!("Couldn't run FFmpeg: {e}"))?;
+    // Long recordings take longer to copy: allow ~1 s per minute on top.
+    let o = util::run_ffmpeg(&a, Duration::from_secs(120 + max_len.unwrap_or(0.0) as u64 / 60)).map_err(|e| format!("Couldn't run FFmpeg: {e}"))?;
     if !o.ok {
         let _ = std::fs::remove_file(&part);
         // Keep the user's footage even if the remux fails.

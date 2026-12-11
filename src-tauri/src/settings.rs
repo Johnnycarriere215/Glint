@@ -46,8 +46,8 @@ pub struct Keybind {
     pub seconds: u32,
 }
 
-pub const BIND_ACTIONS: [&str; 10] =
-    ["save", "record", "stream", "screenshot", "pause", "mic", "webcam", "crosshair", "show", "library"];
+pub const BIND_ACTIONS: [&str; 11] =
+    ["save", "marker", "record", "stream", "screenshot", "pause", "mic", "webcam", "crosshair", "show", "library"];
 /// Crosshair shapes the overlay can draw.
 pub const CROSSHAIR_STYLES: [&str; 5] = ["cross", "crossdot", "dot", "circle", "t"];
 /// Seconds a save keeps recording after the key ("clip the next few seconds too").
@@ -136,6 +136,13 @@ pub struct Settings {
     pub accent: String,
     pub save_sound: bool,
     pub show_toast: bool,
+    /// Linux: record each game session from start to finish, automatically.
+    pub auto_record_games: bool,
+    // Storage (Linux): 0 turns a limit off. Starred clips are never removed.
+    /// Keep the clips folder under this many GB (oldest clips go to the Trash).
+    pub cleanup_gb: u32,
+    /// Move clips older than this many days to the Trash.
+    pub cleanup_days: u32,
     // Internal
     pub first_run_done: bool,
     pub encoder_cache: Option<EncoderCache>,
@@ -195,6 +202,9 @@ impl Default for Settings {
             accent: "#4C8DFF".into(),
             save_sound: true,
             show_toast: true,
+            auto_record_games: false,
+            cleanup_gb: 0,
+            cleanup_days: 0,
             first_run_done: false,
             encoder_cache: None,
             audio_encoder: "aac_mf".into(),
@@ -207,6 +217,8 @@ impl Settings {
     /// Clamps every field to a valid value.
     pub fn sanitized(mut self) -> Self {
         let d = Settings::default();
+        self.cleanup_gb = self.cleanup_gb.min(10_000);
+        self.cleanup_days = self.cleanup_days.min(3650);
         if self.version < 2 && self.clip_length == 60 {
             // The old default: move to the new one.
             self.clip_length = d.clip_length;

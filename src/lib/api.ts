@@ -29,7 +29,7 @@ export interface CameraInfo {
   name: string;
 }
 
-export type BindAction = "save" | "record" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "crosshair" | "show" | "library";
+export type BindAction = "save" | "marker" | "record" | "stream" | "screenshot" | "pause" | "mic" | "webcam" | "crosshair" | "show" | "library";
 export type CrosshairStyle = "cross" | "crossdot" | "dot" | "circle" | "t";
 
 export type StreamService = "twitch" | "youtube" | "custom";
@@ -119,6 +119,11 @@ export interface Settings {
   theme: "system" | "dark" | "light";
   accent: string;
   saveSound: boolean;
+  /** Linux: record each game session automatically. */
+  autoRecordGames: boolean;
+  /** Linux storage limits; 0 is off. */
+  cleanupGb: number;
+  cleanupDays: number;
   showToast: boolean;
 }
 
@@ -177,6 +182,8 @@ export interface EncoderOption {
 }
 
 export interface ClipInfo {
+  /** How many moments were marked in it. */
+  markers?: number;
   path: string;
   name: string;
   size: number;
@@ -192,7 +199,19 @@ export interface ClipInfo {
   favorite: boolean;
 }
 
+export interface SocialRequest {
+  start: number;
+  end: number;
+  shape: "vertical" | "square";
+  layout: "fill" | "fit" | "facecam";
+  speed: number;
+}
+
 export interface Mp4Info {
+  /** Where a webcam was drawn: [x, y, w, h] pixels. */
+  camera?: [number, number, number, number];
+  /** Seconds where moments were marked while playing. */
+  markers?: number[];
   duration: number;
   width: number;
   height: number;
@@ -233,6 +252,7 @@ export interface Bootstrap {
   canMinimize?: boolean;
   /** Shortcut actions this platform supports (all when missing). */
   bindActions?: BindAction[];
+  route?: string | null;
   /** Linux: false when no default video player is set up. */
   canOpenExternally?: boolean;
   settings: Settings;
@@ -302,6 +322,16 @@ export const api = {
   layoutInfo: () => invoke<LayoutInfo | null>("layout_info"),
   updateSettings: (patch: Partial<Settings>) => invoke<Settings>("update_settings", { patch }),
   saveClip: () => invoke<void>("save_clip"),
+  /** Linux: a vertical / square copy of a clip's selection. */
+  exportSocial: (path: string, req: SocialRequest) => invoke<ClipInfo>("export_social", { path, req }),
+  /** Linux: CPU (% of one core) and memory (MB) of the recorder and of Glint. */
+  recorderLoad: () =>
+    invoke<{ recorderCpu: number; recorderMb: number; glintCpu: number; glintMb: number; cores: number }>("recorder_load"),
+  /** Linux: save only the last `secs` seconds. */
+  saveClipLen: (secs: number) => invoke<void>("save_clip_len", { secs }),
+  /** Linux: what the storage limits would move to the Trash now, and doing it. */
+  cleanupPreview: () => invoke<{ paths: string[]; bytes: number }>("cleanup_preview"),
+  cleanupNow: () => invoke<{ paths: string[]; bytes: number }>("cleanup_now"),
   /** Pauses or resumes the replay buffer (clipping). */
   toggleRecording: () => invoke<boolean>("toggle_recording"),
   /** Starts or stops a plain recording. */

@@ -28,6 +28,8 @@
   import Keyboard from "@lucide/svelte/icons/keyboard";
   import ImageDown from "@lucide/svelte/icons/image-down";
   import Gauge from "@lucide/svelte/icons/gauge";
+  import Smartphone from "@lucide/svelte/icons/smartphone";
+  import Segmented from "../components/ui/Segmented.svelte";
   import Dialog from "../components/ui/Dialog.svelte";
 
   let { clip }: { clip: ClipInfo } = $props();
@@ -55,6 +57,17 @@
   const SNAP = 0.2; // seconds: start handle snaps to a keyframe this close (lossless cut)
 
   const keyframes = $derived(info?.keyframes ?? []);
+  // Moments marked while playing (the marker shortcut).
+  const markers = $derived(info?.markers ?? []);
+  function jumpMarker(dir: 1 | -1) {
+    const eps = 0.25;
+    const t =
+      dir > 0
+        ? markers.find((m) => m > current + eps)
+        : [...markers].reverse().find((m) => m < current - eps);
+    // Land a little before the moment, like a replay.
+    if (t !== undefined) seek(Math.max(0, t - 2));
+  }
   const hasTracks = $derived((info?.audioTracks ?? []).some((t) => /^(desktop|microphone)$/i.test(t)));
   const trimmed = $derived(duration > 0 && (start > 0.01 || end < duration - 0.01 || muteDesktop || muteMic));
   const lossless = $derived(
@@ -254,6 +267,37 @@
     }
   }
 
+  // Export for Shorts / TikTok / Reels (Linux).
+  let social = $state(false);
+  let socialBusy = $state(false);
+  let shape = $state<"vertical" | "square">("vertical");
+  let layout = $state<"fill" | "fit" | "facecam">("fill");
+  let socialSpeed = $state("1");
+  const hasCam = $derived(!!info?.camera);
+  $effect(() => {
+    // Facecam needs a vertical frame and a clip with the camera in it.
+    if (layout === "facecam" && (shape !== "vertical" || !hasCam)) layout = "fill";
+  });
+  function openSocial() {
+    if (hasCam && shape === "vertical") layout = "facecam";
+    social = true;
+  }
+  const socialLen = $derived((end - start) / Number(socialSpeed));
+  async function exportSocial() {
+    if (socialBusy) return;
+    socialBusy = true;
+    app.flash("Exporting… this takes a moment");
+    try {
+      const c = await api.exportSocial(clip.path, { start, end, shape, layout, speed: Number(socialSpeed) });
+      social = false;
+      app.flash(`Saved ${c.name}`);
+    } catch (e) {
+      app.flash(errText(e), "error");
+    } finally {
+      socialBusy = false;
+    }
+  }
+
   let help = $state(false);
   const SHORTCUTS: [string, string][] = [
     ["Space or K", "Play / pause"],
@@ -267,6 +311,7 @@
     ["F", "Full screen"],
     ["[ ]  or  Page Up / Down", "Previous / next clip"],
     ["?", "This list"],
+    [", .", "Previous / next marked moment"],
     ["Esc", "Back to your clips"],
   ];
 
@@ -326,6 +371,12 @@
         break;
       case "?":
         help = true;
+        break;
+      case ".":
+        jumpMarker(1);
+        break;
+      case ",":
+        jumpMarker(-1);
         break;
       case "s":
         if (e.ctrlKey) {
@@ -451,6 +502,18 @@
         {#each keyframes as k (k)}
           <span class="kf" style:left="{pct(k)}%"></span>
         {/each}
+        {#each markers as m, i (i)}
+          <button
+            class="marker"
+            style:left="{pct(m)}%"
+            title="Marked moment · {preciseTime(m)}"
+            aria-label="Jump to marked moment at {preciseTime(m)}"
+            onpointerdown={(e) => {
+              e.stopPropagation();
+              seek(Math.max(0, m - 2));
+            }}
+          ></button>
+        {/each}
         <button
           class="handle h-start"
           class:active={dragging === "start"}
@@ -509,6 +572,11 @@
           </span>
           <button class="btn ghost sm" onclick={reset}><RotateCcw size={13} />Reset</button>
         {/if}
+        {#if app.platform === "linux"}
+          <button class="btn sm" onclick={openSocial} title="A vertical or square copy of the selection, for Shorts, TikTok and Reels">
+            <Smartphone size={14} />Vertical
+          </button>
+        {/if}
         <button
           class="btn sm"
           disabled={gifing || gifLen <= 0.05 || gifLen > GIF_MAX}
@@ -526,6 +594,75 @@
     </div>
   </div>
 </div>
+
+{#if social}
+  <Dialog title="Export for Shorts, TikTok and Reels" onclose={() => !socialBusy && (social = false)}>
+    <div class="social">
+      <div class="mock-wrap" aria-hidden="true">
+        <div class="mock" class:square={shape === "square"}>
+          {#if layout === "facecam"}
+            <div class="m-cam">Facecam</div>
+            <div class="m-game">Gameplay</div>
+          {:else if layout === "fit"}
+            <div class="m-blur"></div>
+            <div class="m-fit">Gameplay</div>
+          {:else}
+            <div class="m-game full">Gameplay</div>
+          {/if}
+        </div>
+      </div>
+      <div class="social-opts">
+        <p class="label">Shape</p>
+        <Segmented
+          label="Shape"
+          options={[
+            { value: "vertical", label: "9:16" },
+            { value: "square", label: "1:1" },
+          ]}
+          value={shape}
+          onchange={(v) => (shape = v)}
+        />
+        <p class="label">Layout</p>
+        <Segmented
+          label="Layout"
+          options={[
+            { value: "fill", label: "Fill", hint: "The middle of the gameplay, cropped" },
+            { value: "fit", label: "Fit", hint: "The whole picture over a blurred copy" },
+            ...(shape === "vertical" && hasCam ? [{ value: "facecam" as const, label: "Facecam", hint: "Your webcam on top, gameplay below" }] : []),
+          ]}
+          value={layout}
+          onchange={(v) => (layout = v)}
+        />
+        {#if shape === "vertical" && !hasCam}
+          <p class="caption faint">Clips saved with the webcam on also get a Facecam layout.</p>
+        {/if}
+        <p class="label">Speed</p>
+        <Segmented
+          label="Speed"
+          options={[
+            { value: "0.25", label: "0.25×" },
+            { value: "0.5", label: "0.5×" },
+            { value: "1", label: "1×" },
+            { value: "1.5", label: "1.5×" },
+            { value: "2", label: "2×" },
+          ]}
+          value={socialSpeed}
+          onchange={(v) => (socialSpeed = v)}
+        />
+        <p class="caption">
+          The selection ({preciseTime(end - start)}) becomes a {preciseTime(socialLen)} video, 1080 × {shape === "vertical" ? 1920 : 1080},
+          saved next to this clip. The original isn't changed.
+        </p>
+      </div>
+    </div>
+    {#snippet actions()}
+      <button class="btn" onclick={() => (social = false)} disabled={socialBusy}>Cancel</button>
+      <button class="btn primary" onclick={exportSocial} disabled={socialBusy} data-autofocus>
+        {#if socialBusy}<LoaderCircle size={14} class="spin" />Exporting…{:else}<Smartphone size={14} />Export{/if}
+      </button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 {#if help}
   <Dialog title="Keyboard shortcuts" onclose={() => (help = false)}>
@@ -695,6 +832,117 @@
     border-radius: 6px;
     box-shadow: inset 0 0 0 2px var(--accent);
     pointer-events: none;
+  }
+
+  .social {
+    display: flex;
+    gap: 20px;
+    width: 520px;
+    max-width: 100%;
+  }
+
+  .mock-wrap {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 150px;
+    height: 240px;
+  }
+
+  .mock {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 126px;
+    height: 224px;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #0e0e10;
+    box-shadow:
+      0 0 0 2px var(--hairline-strong, rgba(255, 255, 255, 0.16)),
+      0 10px 30px rgba(0, 0, 0, 0.4);
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.85);
+    transition:
+      height var(--t-slow) var(--ease),
+      width var(--t-slow) var(--ease);
+  }
+
+  .mock.square {
+    width: 150px;
+    height: 150px;
+  }
+
+  .mock > div {
+    display: grid;
+    place-items: center;
+  }
+
+  .m-cam {
+    flex: 1;
+    background: linear-gradient(135deg, #3d5a80, #293241);
+  }
+
+  .m-game {
+    flex: 2;
+    background: linear-gradient(135deg, #2a9d8f, #264653);
+  }
+
+  .m-game.full {
+    flex: 1;
+  }
+
+  .m-blur {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, #2a9d8f, #264653);
+    filter: blur(6px) brightness(0.6);
+  }
+
+  .m-fit {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    aspect-ratio: 16 / 9;
+    transform: translateY(-50%);
+    background: linear-gradient(135deg, #2a9d8f, #264653);
+  }
+
+  .social-opts {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .social-opts .label {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+  .marker {
+    position: absolute;
+    top: -5px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    padding: 0;
+    border: 2px solid var(--surface-strong, #1f1f23);
+    border-radius: 2px;
+    background: #ffc53d;
+    transform: rotate(45deg);
+    z-index: 3;
+    cursor: pointer;
+    transition: transform var(--t-fast) var(--ease);
+  }
+
+  .marker:hover {
+    transform: rotate(45deg) scale(1.3);
   }
 
   .kf {

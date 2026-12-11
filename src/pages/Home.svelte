@@ -23,11 +23,24 @@
   import Circle from "@lucide/svelte/icons/circle";
   import Square from "@lucide/svelte/icons/square";
   import Radio from "@lucide/svelte/icons/radio";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import Menu, { type MenuItem } from "../components/ui/Menu.svelte";
 
   const s = $derived(app.settings!);
   const st = $derived(app.status);
   const recState = $derived(st?.state ?? "starting");
   const len = $derived(s.clipLength);
+  // Shorter saves than the whole buffer.
+  const lengths = $derived([10, 15, 60, 120, 300].filter((n) => n < len));
+  const lengthLabel = (n: number) => (n < 60 ? `${n} seconds` : n === 60 ? "1 minute" : `${n / 60} minutes`);
+  let lenMenu = $state<{ x: number; y: number } | null>(null);
+  function openLengths(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    lenMenu = { x: r.right - 180, y: r.bottom + 4 };
+  }
+  const lengthItems = $derived<MenuItem[]>(
+    lengths.map((n) => ({ label: `Save the last ${lengthLabel(n)}`, run: () => app.saveNow(n) })),
+  );
   const recent = $derived(app.clips.slice(0, 3));
   const clipBytes = $derived(app.clips.reduce((n, c) => n + c.size, 0));
 
@@ -111,14 +124,32 @@
       : rec.active
         ? rec.downscaled
           ? "Past a minute: it will be saved at 720p."
-          : s.recordDownscale && (st?.height ?? 0) > 720
+          : app.platform !== "linux" && s.recordDownscale && (st?.height ?? 0) > 720
             ? "Under a minute it keeps full quality; longer recordings are saved at 720p."
             : "Clips keep working while you record."
         : "Record for as long as you like. Saved to " + folderName + ".",
   );
+  // Stream health: the upload rate against the bitrate it should reach.
+  const hist = $derived(app.kbpsHistory);
+  const target = $derived(s.streamBitrate || 6000);
+  const lastKbps = $derived(hist.slice(-6));
+  const struggling = $derived(
+    live.state === "live" && lastKbps.length >= 6 && lastKbps.reduce((a, b) => a + b, 0) / lastKbps.length < target * 0.7,
+  );
+  const spark = $derived.by(() => {
+    if (hist.length < 2) return "";
+    const max = Math.max(target * 1.25, ...hist);
+    const w = 120;
+    const h = 28;
+    return hist
+      .map((v, i) => `${((i / (hist.length - 1)) * w).toFixed(1)},${(h - (v / max) * h).toFixed(1)}`)
+      .join(" ");
+  });
   const liveNote = $derived(
     live.state === "live"
-      ? `${Math.round(live.kbps)} kbps${live.dropped ? ` · ${live.dropped} dropped frames` : ""}`
+      ? struggling
+        ? `${Math.round(live.kbps)} kbps · your upload can't keep up with ${target} kbps. Lower the bitrate in Settings.`
+        : `${Math.round(live.kbps)} kbps · healthy${live.dropped ? ` · ${live.dropped} dropped frames` : ""}`
       : live.state === "connecting"
         ? `Connecting to ${live.service}…`
         : live.state === "reconnecting"
@@ -193,7 +224,6 @@
         >
           {#if s.micAudio}<Mic size={12} />{:else}<MicOff size={12} />{/if}Mic
         </button>
-        {#if app.platform !== "linux"}
         <button
           class="chip toggle"
           class:off={!s.webcam}
@@ -206,7 +236,6 @@
         >
           {#if s.webcam}<Camera size={12} />{:else}<CameraOff size={12} />{/if}Webcam
         </button>
-        {/if}
       </div>
     </div>
 
@@ -220,13 +249,26 @@
           <RotateCcw size={16} />Try again
         </button>
       {:else}
-        <button class="btn primary lg save" disabled={recState !== "recording"} onclick={() => app.saveNow()}>
-          {#if app.saving > 0}
-            <LoaderCircle size={16} class="spin" />Saving…
-          {:else}
-            <Download size={16} />Save clip now
+        <div class="save-split">
+          <button class="btn primary lg save" disabled={recState !== "recording"} onclick={() => app.saveNow()}>
+            {#if app.saving > 0}
+              <LoaderCircle size={16} class="spin" />Saving…
+            {:else}
+              <Download size={16} />Save clip now
+            {/if}
+          </button>
+          {#if app.platform === "linux" && lengths.length}
+            <button
+              class="btn primary lg more"
+              aria-label="Save a shorter clip"
+              title="Save a shorter clip"
+              disabled={recState !== "recording" || app.saving > 0}
+              onclick={openLengths}
+            >
+              <ChevronDown size={16} />
+            </button>
           {/if}
-        </button>
+        </div>
       {/if}
       <div class="buffer" class:dim={recState !== "recording"}>
         <div class="bar"><span style:transform="scaleX({fill})"></span></div>
@@ -237,8 +279,6 @@
     </div>
   </section>
 
-  <!-- Recording and streaming are Windows-only for now. -->
-  {#if app.platform !== "linux"}
   <section class="card actions">
     <div class="act">
       <div class="act-text">
@@ -265,8 +305,13 @@
           {#if live.state === "live"}<span class="live-tag">Live</span><span class="num">{clock(liveElapsed)}</span>
           {:else}Stream{/if}
         </p>
-        <p class="caption" class:err={live.state === "error"}>{liveNote}</p>
+        <p class="caption" class:err={live.state === "error" || struggling}>{liveNote}</p>
       </div>
+      {#if live.state === "live" && spark}
+        <svg class="spark" class:bad={struggling} viewBox="0 0 120 28" preserveAspectRatio="none" aria-label="Upload rate over the last minute">
+          <polyline points={spark} fill="none" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+        </svg>
+      {/if}
       {#if !live.keySet && live.state === "off"}
         <button class="btn" onclick={() => app.go("settings")}>Set up</button>
       {:else}
@@ -280,7 +325,6 @@
       {/if}
     </div>
   </section>
-  {/if}
 
   {#if lowDisk && disk}
     <div class="card low-disk" role="status">
@@ -324,6 +368,10 @@
     {/if}
   </section>
 </div>
+
+{#if lenMenu}
+  <Menu x={lenMenu.x} y={lenMenu.y} items={lengthItems} onclose={() => (lenMenu = null)} />
+{/if}
 
 <style>
   .home {
@@ -429,6 +477,30 @@
     width: 200px;
   }
 
+  .save-split {
+    display: flex;
+    gap: 1px;
+  }
+
+  .save-split .save {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .save-split:has(.more) .save {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .save-split .more {
+    flex: none;
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+
   .side :global(.spin) {
     animation: spin 0.9s linear infinite;
   }
@@ -483,6 +555,7 @@
     min-width: 0;
   }
 
+
   .act + .act {
     border-left: 1px solid var(--border);
   }
@@ -519,6 +592,17 @@
     height: 8px;
     border-radius: 50%;
     background: var(--danger);
+  }
+
+  .spark {
+    flex: none;
+    width: 96px;
+    height: 28px;
+    stroke: var(--success, #3ecf8e);
+  }
+
+  .spark.bad {
+    stroke: var(--danger);
   }
 
   .live-tag {

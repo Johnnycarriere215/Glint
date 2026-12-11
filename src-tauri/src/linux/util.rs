@@ -131,10 +131,27 @@ pub fn ffmpeg_path() -> PathBuf {
     PathBuf::from("ffmpeg")
 }
 
+/// FFmpeg for Glint's own jobs (saving, thumbnails, exports): low CPU and disk
+/// priority, so a game in the foreground never waits for it.
 pub fn ffmpeg_command() -> Command {
     let mut c = Command::new(ffmpeg_path());
     c.stdin(Stdio::null());
+    background_priority(&mut c);
     c
+}
+
+/// Runs the child at nice 10 with "idle" I/O priority.
+pub fn background_priority(c: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only async-signal-safe syscalls between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            // ioprio_set(IOPRIO_WHO_PROCESS, self, IOPRIO_CLASS_IDLE << 13)
+            libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
+            Ok(())
+        });
+    }
 }
 
 pub struct RunOutput {

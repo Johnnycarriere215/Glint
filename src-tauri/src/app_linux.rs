@@ -4,15 +4,21 @@
 // is a compositor bind that runs `glint --save` (`linux/ipc.rs`), because
 // Wayland doesn't let apps grab global keys. Settings, the library and
 // exports are shared with Windows. Shortcuts become Hyprland binds
-// (`linux/hotkeys.rs`). Recordings, streaming, the webcam overlay and the
-// crosshair are Windows-only for now: the UI hides them on Linux, and their
-// commands answer with "not on Linux yet".
+// (`linux/hotkeys.rs`). The webcam is drawn in by gpu-screen-recorder
+// (`linux/camera.rs`, placed with the layout editor in `linux/layout.rs`) and
+// streaming is a second gpu-screen-recorder (`linux/stream.rs`). Long
+// recordings and the crosshair are Windows-only for now: the UI hides them on
+// Linux, and their commands answer with "not on Linux yet".
 
 mod export;
 mod library;
 mod logging;
 mod playtime;
 mod settings;
+#[path = "linux/camera.rs"]
+mod camera;
+#[path = "linux/cleanup.rs"]
+mod cleanup;
 #[path = "linux/clip.rs"]
 mod clip;
 #[path = "linux/game.rs"]
@@ -21,14 +27,28 @@ mod game;
 mod hotkeys;
 #[path = "linux/ipc.rs"]
 mod ipc;
+#[path = "linux/layout.rs"]
+mod layout;
+#[path = "linux/longrec.rs"]
+mod longrec;
+#[path = "linux/screenshot.rs"]
+mod screenshot;
+#[path = "linux/load.rs"]
+mod load;
+#[path = "linux/markers.rs"]
+mod markers;
 #[path = "linux/media.rs"]
 mod media;
 #[path = "linux/meters.rs"]
 mod meters;
 #[path = "linux/recorder.rs"]
 mod recorder;
+#[path = "linux/social.rs"]
+mod social;
 #[path = "linux/sound.rs"]
 mod sound;
+#[path = "linux/stream.rs"]
+mod stream;
 #[path = "linux/toast.rs"]
 mod toast;
 #[path = "linux/tray.rs"]
@@ -52,7 +72,6 @@ use playtime::{PlayTime, PlayingStatus};
 use recorder::{RecStatus, Recorder};
 use settings::{Settings, SettingsStore};
 
-const NOT_YET: &str = "This isn't available in Glint for Linux yet";
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -99,30 +118,8 @@ fn hotkey_status(app: &AppHandle) -> HotkeyStatus {
     }
 }
 
-#[derive(Serialize, Clone, Default)]
-#[serde(rename_all = "camelCase")]
-struct RecordingStatus {
-    active: bool,
-    elapsed: f64,
-    downscaled: bool,
-    finishing: bool,
-}
+use longrec::RecordingStatus;
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct StreamStatus {
-    state: &'static str,
-    elapsed: f64,
-    kbps: f64,
-    dropped: u64,
-    error: Option<String>,
-    service: String,
-    key_set: bool,
-}
-
-fn stream_off() -> StreamStatus {
-    StreamStatus { state: "off", elapsed: 0.0, kbps: 0.0, dropped: 0, error: None, service: String::new(), key_set: false }
-}
 
 
 // ------------------------------------------------------------------ app-level actions
@@ -142,6 +139,16 @@ pub fn toggle_mic(app: &AppHandle) {
         app,
         if on { "Microphone on" } else { "Microphone muted" },
         if on { "Clips include your mic again." } else { "Clips won't include your mic until you turn it back on." },
+    );
+}
+
+pub fn toggle_webcam(app: &AppHandle) {
+    let on = !app.state::<SettingsStore>().get().webcam;
+    let _ = update_settings(app.clone(), serde_json::json!({ "webcam": on }));
+    toast::show_message(
+        app,
+        if on { "Webcam on" } else { "Webcam off" },
+        if on { "Your camera is in clips and streams again." } else { "Clips and streams won't show your camera." },
     );
 }
 
@@ -238,6 +245,8 @@ struct Bootstrap {
     can_open_externally: bool,
     /// Shortcut actions that work here.
     bind_actions: &'static [&'static str],
+    /// A page to open first (the window was rebuilt to show it).
+    route: Option<String>,
     settings: Settings,
     status: RecStatus,
     hotkey: HotkeyStatus,
@@ -251,7 +260,7 @@ struct Bootstrap {
     desktop_latency_ms: f64,
     dark: bool,
     recording: RecordingStatus,
-    stream: StreamStatus,
+    stream: stream::StreamStatus,
     playing: PlayingStatus,
 }
 
@@ -310,6 +319,7 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         compositor_binds: hotkeys::available(),
         can_minimize: !hotkeys::available(),
         bind_actions: hotkeys::ACTIONS,
+        route: window::take_pending_route(),
         can_open_externally: tauri::async_runtime::spawn_blocking(video_player).await.ok().flatten().is_some(),
         encoders: encoder_options(),
         output_dir: s.output_dir().to_string_lossy().into_owned(),
@@ -323,8 +333,8 @@ async fn bootstrap(app: AppHandle) -> Result<Bootstrap, String> {
         mic_device: mic,
         desktop_latency_ms: 0.0,
         dark: window::resolved_dark(&app),
-        recording: RecordingStatus::default(),
-        stream: stream_off(),
+        recording: app.state::<longrec::LongRecording>().status(),
+        stream: app.state::<stream::Streaming>().status(),
         playing: app.state::<Arc<PlayTime>>().status(),
     })
 }
@@ -344,31 +354,41 @@ async fn list_devices() -> Result<serde_json::Value, String> {
     let mics = tauri::async_runtime::spawn_blocking(recorder::list_inputs).await.map_err(|e| e.to_string())?;
     let (_, monitors) = tauri::async_runtime::spawn_blocking(recorder::monitors::enumerate).await.map_err(|e| e.to_string())?;
     let (desk, mic) = tauri::async_runtime::spawn_blocking(device_names).await.map_err(|e| e.to_string())?;
-    let cameras: Vec<serde_json::Value> = Vec::new();
+    let cameras = tauri::async_runtime::spawn_blocking(camera::list).await.map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "mics": mics, "monitors": monitors, "cameras": cameras, "desktopDevice": desk, "micDevice": mic }))
 }
 
+/// The editor's camera picture: `[w u32][h u32]` + RGBA (empty when there's none).
 #[tauri::command]
-fn webcam_preview(_full: Option<bool>) -> tauri::ipc::Response {
-    tauri::ipc::Response::new(Vec::<u8>::new())
+fn webcam_preview(cam: State<'_, camera::Camera>, _full: Option<bool>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(cam.frame())
 }
 
 #[tauri::command]
-async fn open_layout_editor() -> Result<(), String> {
-    Err(NOT_YET.into())
+async fn open_layout_editor(app: AppHandle) -> Result<(), String> {
+    layout::open(&app)
+}
+
+/// The editor's camera picker: preview another camera before saving.
+#[tauri::command]
+async fn layout_camera(app: AppHandle, device: String) {
+    let _ = tauri::async_runtime::spawn_blocking(move || layout::preview_camera(&app, &device)).await;
 }
 
 #[tauri::command]
-fn close_layout_editor() {}
+fn close_layout_editor(app: AppHandle) {
+    layout::close(&app);
+}
 
+/// The editor's screen picture as JPEG bytes.
 #[tauri::command]
-fn screen_preview() -> tauri::ipc::Response {
-    tauri::ipc::Response::new(Vec::<u8>::new())
+fn screen_preview(pv: State<'_, layout::ScreenPreview>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(pv.frame())
 }
 
 #[tauri::command]
-fn layout_info() -> Option<serde_json::Value> {
-    None
+fn layout_info(pv: State<'_, layout::ScreenPreview>) -> Option<layout::LayoutInfo> {
+    pv.info()
 }
 
 #[tauri::command]
@@ -403,7 +423,13 @@ fn update_settings(app: AppHandle, patch: serde_json::Value) -> Result<Settings,
     let run = |s: &Settings| {
         (s.clip_length, s.fps, s.quality, s.monitor.clone(), s.encoder.clone(), s.desktop_audio, s.mic_audio, s.mic_device.clone())
     };
-    if run(&old) != run(&new) {
+    let cam = |s: &Settings| (s.webcam, s.webcam_device.clone(), s.webcam_x, s.webcam_y, s.webcam_w, s.webcam_aspect, s.webcam_mirror);
+    if cam(&old) != cam(&new) {
+        // A new camera or placement: try the camera again.
+        app.state::<camera::Camera>().clear_error();
+    }
+    // The recorder restarts only if its command line actually changes.
+    if run(&old) != run(&new) || cam(&old) != cam(&new) {
         app.state::<Arc<Recorder>>().apply();
     }
     if old.output_dir != new.output_dir {
@@ -434,6 +460,31 @@ fn save_clip(app: AppHandle) {
     clip::request_save(&app);
 }
 
+/// CPU and memory of the recorder and of Glint (Settings → Recording).
+#[tauri::command]
+fn recorder_load(app: AppHandle) -> load::Load {
+    let pid = app.state::<Arc<Recorder>>().pid();
+    app.state::<load::LoadMeter>().read(pid)
+}
+
+/// What the storage limits would move to the Trash right now.
+#[tauri::command]
+async fn cleanup_preview(app: AppHandle) -> cleanup::Plan {
+    tauri::async_runtime::spawn_blocking(move || cleanup::preview(&app)).await.unwrap_or_default()
+}
+
+/// Applies the storage limits now.
+#[tauri::command]
+async fn cleanup_now(app: AppHandle) -> cleanup::Plan {
+    tauri::async_runtime::spawn_blocking(move || cleanup::run(&app)).await.unwrap_or_default()
+}
+
+/// Saves only the last `secs` seconds of the buffer.
+#[tauri::command]
+fn save_clip_len(app: AppHandle, secs: u32) {
+    clip::request_save_len(&app, Some(secs));
+}
+
 #[tauri::command]
 async fn toggle_recording(app: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -445,28 +496,34 @@ async fn toggle_recording(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn record_toggle() -> Result<RecordingStatus, String> {
-    Err(NOT_YET.into())
+async fn record_toggle(app: AppHandle) -> Result<RecordingStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || longrec::toggle(&app)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn recording_status() -> RecordingStatus {
-    RecordingStatus::default()
+fn recording_status(lr: State<'_, longrec::LongRecording>) -> RecordingStatus {
+    lr.status()
+}
+
+/// Goes live or ends the stream.
+#[tauri::command]
+fn stream_toggle(app: AppHandle) -> stream::StreamStatus {
+    stream::toggle(&app);
+    app.state::<stream::Streaming>().status()
 }
 
 #[tauri::command]
-fn stream_toggle() -> Result<StreamStatus, String> {
-    Err(NOT_YET.into())
+fn stream_status(st: State<'_, stream::Streaming>) -> stream::StreamStatus {
+    st.status()
 }
 
+/// Saves the stream key (readable only by this user); empty removes it.
 #[tauri::command]
-fn stream_status() -> StreamStatus {
-    stream_off()
-}
-
-#[tauri::command]
-fn set_stream_key(_key: String) -> Result<StreamStatus, String> {
-    Err(NOT_YET.into())
+fn set_stream_key(app: AppHandle, key: String) -> Result<stream::StreamStatus, String> {
+    stream::save_key(&key)?;
+    let st = app.state::<stream::Streaming>().status();
+    let _ = app.emit("stream", &st);
+    Ok(st)
 }
 
 #[tauri::command]
@@ -590,6 +647,16 @@ async fn join_clips(app: AppHandle, paths: Vec<String>) -> Result<ClipInfo, Stri
     Ok(r)
 }
 
+/// A vertical / square copy of a clip's selection (Shorts, TikTok, Reels).
+#[tauri::command]
+async fn export_social(app: AppHandle, path: String, req: social::Request) -> Result<ClipInfo, String> {
+    let p = ensure_clip(&app, &path)?;
+    let a2 = app.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || social::export(&a2, &p, &req)).await.map_err(|e| e.to_string())??;
+    let _ = app.emit("clips-changed", ());
+    Ok(r)
+}
+
 #[tauri::command]
 async fn make_gif(app: AppHandle, path: String, start: f64, end: f64) -> Result<String, String> {
     let p = ensure_clip(&app, &path)?;
@@ -616,7 +683,7 @@ fn set_favorite(app: AppHandle, path: String, on: bool) -> Result<ClipInfo, Stri
 
 #[tauri::command]
 fn take_screenshot(app: AppHandle) {
-    toast::show_message(&app, "Screenshots", NOT_YET);
+    screenshot::request(&app);
 }
 
 #[tauri::command]
@@ -683,10 +750,7 @@ fn window_hide(app: AppHandle) {
 
 #[tauri::command]
 fn show_main_window(app: AppHandle, route: Option<String>) {
-    window::show_main(&app);
-    if let Some(r) = route {
-        let _ = app.emit("navigate", r);
-    }
+    window::show_main_at(&app, route);
 }
 
 #[tauri::command]
@@ -724,6 +788,10 @@ fn sync_autostart(enabled: bool) {
 
 fn shutdown(app: &AppHandle) {
     log::info!("shutting down");
+    // Save a running recording before the recorder goes away.
+    if app.try_state::<longrec::LongRecording>().is_some() {
+        longrec::stop(app, true);
+    }
     if let Some(hk) = app.try_state::<hotkeys::Hotkeys>() {
         hk.shutdown();
     }
@@ -732,6 +800,12 @@ fn shutdown(app: &AppHandle) {
     }
     if let Some(pt) = app.try_state::<Arc<PlayTime>>() {
         pt.save();
+    }
+    if app.try_state::<stream::Streaming>().is_some() {
+        stream::stop(app);
+    }
+    if let Some(cam) = app.try_state::<camera::Camera>() {
+        cam.stop_preview();
     }
     if let Some(rec) = app.try_state::<Arc<Recorder>>() {
         rec.shutdown();
@@ -777,6 +851,12 @@ fn main() {
         .manage(Library::new())
         .manage(clip::Saver::new())
         .manage(hotkeys::Hotkeys::default())
+        .manage(camera::Camera::default())
+        .manage(layout::ScreenPreview::default())
+        .manage(stream::Streaming::default())
+        .manage(longrec::LongRecording::default())
+        .manage(markers::Markers::default())
+        .manage(load::LoadMeter::default())
         .manage(Arc::new(meters::Meters::default()))
         .manage(Arc::new(PlayTime::load()))
         .setup(move |app| {
@@ -796,6 +876,7 @@ fn main() {
             hotkeys::start(handle.clone());
             meters::Meters::start(handle.clone());
             playtime::start(handle.clone());
+            cleanup::start(handle.clone());
             sync_autostart(settings.start_with_windows);
 
             if !settings.first_run_done {
@@ -813,6 +894,9 @@ fn main() {
                 window::show_main(&handle);
             } else if !launched_by_autostart {
                 window::show_main(&handle);
+            } else {
+                // Started hidden in the tray: don't keep a WebView nobody is looking at.
+                window::release_later(&handle, std::time::Duration::from_secs(10));
             }
             Ok(())
         })
@@ -838,9 +922,14 @@ fn main() {
             get_settings,
             update_settings,
             save_clip,
+            save_clip_len,
+            cleanup_preview,
+            recorder_load,
+            cleanup_now,
             toggle_recording,
             record_toggle,
             recording_status,
+            layout_camera,
             stream_toggle,
             stream_status,
             set_stream_key,
@@ -859,6 +948,7 @@ fn main() {
             shrink_clip,
             join_clips,
             make_gif,
+            export_social,
             save_frame,
             set_favorite,
             take_screenshot,

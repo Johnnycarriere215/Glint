@@ -26,7 +26,7 @@ use crate::settings::{Settings, SettingsStore};
 use crate::util;
 
 /// Actions a shortcut can run on Linux (the rest need Windows-only parts).
-pub const ACTIONS: &[&str] = &["save", "pause", "mic", "show", "library"];
+pub const ACTIONS: &[&str] = &["save", "marker", "record", "stream", "screenshot", "pause", "mic", "webcam", "show", "library"];
 
 #[derive(Default)]
 pub struct Hotkeys {
@@ -177,6 +177,11 @@ fn wanted(s: &Settings) -> Vec<(String, String)> {
             "save" => "--save".into(),
             "pause" => "--toggle-pause".into(),
             "mic" => "--toggle-mic".into(),
+            "stream" => "--toggle-stream".into(),
+            "webcam" => "--toggle-webcam".into(),
+            "record" => "--toggle-record".into(),
+            "screenshot" => "--screenshot".into(),
+            "marker" => "--marker".into(),
             "show" => "--show".into(),
             "library" => "--library".into(),
             _ => continue,

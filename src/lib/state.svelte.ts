@@ -55,6 +55,7 @@ class AppState {
   visible = $state(true);
 
   route = $state<Route>("home");
+  kbpsHistory = $state<number[]>([]);
   /** Clip open in the player, if any (overlays the current page). */
   playing = $state<ClipInfo | null>(null);
   /** The order the player steps through with next/previous (paths); all clips if null. */
@@ -101,10 +102,16 @@ class AppState {
     this.dark = b.dark;
     applyTheme(b.dark);
     applyAccent(b.settings.accent);
+    if (b.route) this.route = b.route as Route;
 
     on("status", (s) => (this.status = s));
     on("recording", (r) => (this.recording = r));
-    on("stream", (s) => (this.stream = s));
+    on("stream", (s) => {
+      this.stream = s;
+      // The last ~90 s of upload rate, for the Home graph.
+      if (s.state === "live") this.kbpsHistory = [...this.kbpsHistory.slice(-89), s.kbps];
+      else if (s.state === "off" || s.state === "error") this.kbpsHistory = [];
+    });
     on("playing", (p) => (this.gaming = p));
     on("hotkey", (h) => (this.hotkey = h));
     on("settings", (s) => {
@@ -210,11 +217,11 @@ class AppState {
 
   #lastSaveStart = 0;
 
-  async saveNow() {
+  async saveNow(secs?: number) {
     this.saving += 1;
     this.#lastSaveStart = Date.now();
     try {
-      await api.saveClip();
+      await (secs ? api.saveClipLen(secs) : api.saveClip());
     } catch (e) {
       this.saving = Math.max(0, this.saving - 1);
       this.flash(errText(e), "error");
