@@ -4,15 +4,18 @@
 
 <h1 align="center">Glint</h1>
 
-<p align="center"><b>Press a key. Keep the moment.</b><br>A fast, quiet clip recorder for Windows.</p>
+<p align="center"><b>Press a key. Keep the moment.</b><br>A fast, quiet clip recorder for Windows and Linux.</p>
 
 <p align="center">
-  <a href="https://github.com/Johnnycarriere215/Glint/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/Johnnycarriere215/Glint/releases/tag/v1.5.0"><b>Download for Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Johnnycarriere215/Glint/releases/latest"><b>Download for Linux</b></a>
 </p>
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
-  <img alt="Version 1.5.0" src="https://img.shields.io/badge/version-1.5.0-1f1f24">
+  <img alt="Linux (Wayland)" src="https://img.shields.io/badge/Linux-Wayland-1f1f24">
+  <img alt="Version 1.7.0" src="https://img.shields.io/badge/version-1.7.0-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
@@ -85,13 +88,18 @@ for as long as you like and streams to Twitch or YouTube.
 
 ## Get started
 
-1. [Download the latest Glint installer](https://github.com/Johnnycarriere215/Glint/releases/latest) and run it.
-   No admin rights needed.
+1. [Download the Glint installer for Windows](https://github.com/Johnnycarriere215/Glint/releases/tag/v1.5.0)
+   (`Glint_1.5.0_x64-setup.exe`) and run it. No admin rights needed.
 2. Glint appears in your system tray and starts recording right away.
 3. Play. When something happens worth keeping, press **F8**. The clip lands in your **Downloads** folder.
 
 Open Glint from the Start menu to see your clips or change settings: clip length (15 seconds to
 5 minutes), frame rate, quality, where clips are saved, and what gets recorded.
+
+**On Linux:** [download the latest release](https://github.com/Johnnycarriere215/Glint/releases/latest)
+(`glint-<version>-linux-x86_64.tar.gz`), unpack it and run `scripts/install-linux.sh` inside it. It
+installs for your user, no root needed. You'll need `gpu-screen-recorder ffmpeg wl-clipboard libnotify
+webkit2gtk-4.1 gst-plugins-good gst-libav grim` from your package manager.
 
 > Windows may show a SmartScreen warning the first time, because Glint is a new app without a
 > paid code-signing certificate. Click **More info → Run anyway**.
@@ -143,7 +151,7 @@ npm run tauri build  # make the installer
 ```
 
 On Linux (Wayland), Glint records with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/)'s
-replay buffer. Install `webkit2gtk-4.1 gst-plugins-good gst-libav gpu-screen-recorder ffmpeg wl-clipboard libnotify`, then:
+replay buffer. Install `webkit2gtk-4.1 gst-plugins-good gst-libav gpu-screen-recorder ffmpeg wl-clipboard libnotify grim`, then:
 
 ```bash
 npm install

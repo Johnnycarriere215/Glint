@@ -37,7 +37,8 @@
           "wl-clipboard",
           "libnotify",
           "gst-plugins-good",
-          "gst-libav"
+          "gst-libav",
+          "grim"
         ]
       }
     }
