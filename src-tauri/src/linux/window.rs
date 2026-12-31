@@ -41,6 +41,12 @@ pub fn take_pending_route() -> Option<String> {
     PENDING_ROUTE.lock().take()
 }
 
+/// Shows the main window at launch. Its page is still loading, so `route` waits for it.
+pub fn show_main_at_start(app: &AppHandle, route: Option<String>) {
+    *PENDING_ROUTE.lock() = route;
+    show_main(app);
+}
+
 /// Shows the main window, rebuilding it if its WebView was released. `route` opens a page.
 pub fn show_main_at(app: &AppHandle, route: Option<String>) {
     VISIBILITY.fetch_add(1, Ordering::AcqRel);
@@ -59,6 +65,11 @@ pub fn show_main_at(app: &AppHandle, route: Option<String>) {
             }
         }
     };
+    // Wayland compositors may ignore a focus request, leaving a window that's open on another
+    // workspace there. Mapping it again brings it to the workspace the user is on.
+    if w.is_visible().unwrap_or(false) && !w.is_focused().unwrap_or(true) {
+        let _ = w.hide();
+    }
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();

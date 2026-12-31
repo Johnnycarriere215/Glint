@@ -125,9 +125,15 @@
     const side = ((1 - vw / want / vh) / 2) * 100;
     return `inset(${side}% 0 ${side}% 0)`;
   });
+  const previewVolume = $derived(Math.min(1, ed.volume / 100));
   $effect(() => {
-    if (video) video.volume = Math.min(1, ed.volume / 100);
+    if (video) video.volume = previewVolume;
   });
+  // PipeWire/PulseAudio restores the last volume saved for Glint when a stream opens,
+  // and WebKitGTK copies it into the element. A saved 0 would silence every video.
+  function restoreVolume() {
+    if (video && Math.abs(video.volume - previewVolume) > 0.01) video.volume = previewVolume;
+  }
   function rotateBy(d: number) {
     ed.rotate = (ed.rotate + d + 360) % 360;
   }
@@ -677,6 +683,7 @@
         bind:paused
         bind:muted
         onloadedmetadata={loaded}
+        onplaying={restoreVolume}
         ontimeupdate={timeupdate}
         onclick={toggle}
         ondblclick={() => video?.requestFullscreen?.()}

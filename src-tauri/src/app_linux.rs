@@ -968,7 +968,7 @@ fn main() {
                 });
                 window::show_main(&handle);
             } else if open_at_start.is_some() {
-                window::show_main_at(&handle, open_at_start.clone());
+                window::show_main_at_start(&handle, open_at_start.clone());
             } else if !launched_by_autostart {
                 window::show_main(&handle);
             } else {
