@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f1f24">
   <img alt="Linux (Wayland)" src="https://img.shields.io/badge/Linux-Wayland-1f1f24">
-  <img alt="Version 1.8.0" src="https://img.shields.io/badge/version-1.8.0-1f1f24">
+  <img alt="Version 1.8.1" src="https://img.shields.io/badge/version-1.8.1-1f1f24">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1f1f24">
 </p>
 
